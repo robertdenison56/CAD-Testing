@@ -403,8 +403,11 @@ def cmd_delta(args) -> int:
     try:
         run = deltas.merge([deltas.load_summary(r) for r in run_dirs], args.row)
         base = deltas.merge([deltas.load_summary(r) for r in base_dirs], args.base_row)
+        lent = deltas.merge([deltas.load_summary(r) for r in args.noise_from]) if args.noise_from else None
+        if lent is not None and lent.get("runs", 1) < 2:
+            raise ValueError("--noise-from needs two runs or more of the same tasks")
         d = deltas.delta(run, base, row=None if len(run_dirs) > 1 else args.row,
-                         base_row=None if len(base_dirs) > 1 else args.base_row, mix=args.mix)
+                         base_row=None if len(base_dirs) > 1 else args.base_row, mix=args.mix, noise=lent)
     except (FileNotFoundError, ValueError) as exc:
         print(f"delta: {exc}", file=sys.stderr)
         return 1
@@ -577,6 +580,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                    help="another run of the same file (a second run, or the same file on d1-dev-b): a task's "
                         "score is its mean over the runs; may be given again")
     p.add_argument("--base-also", action="append", default=[], metavar="DIR", help="the same for the base")
+    p.add_argument("--noise-from", action="append", default=[], metavar="DIR",
+                   help="two runs or more of the same tasks (the base's), given once each: their run-to-run "
+                        "spread, task for task, stands in for a side with one run when the other has one too "
+                        "(two checkpoints, or one file at two settings)")
     p.add_argument("--row", help="the run's row, by a part of its label, when it has several")
     p.add_argument("--base-row", help="the base's row, by a part of its label, when it has several")
     p.add_argument("--mix", default="auto", metavar="SET",

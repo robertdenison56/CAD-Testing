@@ -25,14 +25,31 @@ mean while its calls fail three times as often as the base's.
 
 **Several runs a side** (``merge``, 2026-11-30).  ``--run-also`` and ``--base-also`` add runs to either side: a
 task's score is then its mean over the runs that ran it, and the pairs are those means.  Runs of two sets pool
-(``d1-dev`` with ``d1-dev-b``).  One run of the 9B differs from another of the same weights by SD 23 points a
-task, so one run a side reads to about +-6 points on 50 tasks; three a side on 150 read to about +-2.  What the
-runs of one side do not share (a pin, a version, a setting) is listed with what the sides do not share.
+(``d1-dev`` with ``d1-dev-b``).  What the runs of one side do not share (a pin, a version, a setting) is listed
+with what the sides do not share.
 
-**Gate A** (``gate_a``).  The "no harm" gate of ``benchmarks/training/FIX_PLAN.md`` §4, line by line, pass or
-fail, from the delta and the episode counts.  It adds three counts to the episodes': the longest run of one
-identical call, the entities deleted that the drawing came with, and the submits at 0 whose note claims the work
-done.
+**The interval that holds the runs' own noise** (``task_spread``, ``_noise``; 2026-12-01).  One run of the 9B
+differs from another of the same weights by SD 24 points a task, and the board's interval, which resamples the
+tasks within a type, holds little of that at two or three tasks a type: three runs of one base, each read
+against the other two, came out "separated from zero" on ``d1-real-dev`` (+17.0 under ``d1-real``'s mix).  So
+where a side has two runs or more, the gap's interval is made from each task's run-to-run spread: the variance
+of the gap is the sum over the tasks of the task's weight squared times its variance over a side's runs,
+divided by that side's number of runs, for both sides; a Student's t interval on Satterthwaite's degrees of
+freedom.  A side with one run is taken to be as noisy, task for task, as the other side (or as the runs
+``--noise-from`` names, for two files with one run each); where those runs never differed on a task and this
+side scored otherwise, its spread there is not known and the typical task's is used.  That interval answers
+"would the same two files, run again, give this gap" on these tasks; it says nothing of other tasks, which is
+what the board's interval is for.  ``separated`` and the ``ci_`` keys stay the board's; ``noise_low``,
+``noise_high`` and ``noise_separated`` are the new reading, and the report leads with it when it has one.
+What it reads to is in ``benchmarks/training/FIX_PLAN.md``, Stage 1, the read of 2026-12-01.
+
+**Gate A** (``gate_a``).  The "no harm" gate of ``benchmarks/training/FIX_PLAN.md`` §4, line by line, from the
+delta and the episode counts.  It adds three counts to the episodes': the longest run of one identical call,
+the entities deleted that the drawing came with, and the submits at 0 whose note claims the work done.  Since
+2026-12-01, when the first version failed the base against itself in five readings of six, a line has three
+answers: **pass**; **fail**, when the run is past the line by more than the runs' own noise, or than chance;
+and **not settled**, when it is past the line's number and inside the noise (more runs a side, or more tasks,
+settle it).  A fail stops a checkpoint; it has passed only when every line passes.
 
 Nothing here scores an episode or writes into a run folder; it reads what ``eval report`` wrote, and the
 episode files for the counts above.
@@ -40,15 +57,19 @@ episode files for the counts above.
 from __future__ import annotations
 
 import json
+import math
 import random
 import re
 from collections import Counter
 from pathlib import Path
+from statistics import NormalDist
 from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
 from roaddraft.eval.report import BOOTSTRAP, SEED, bootstrap, mean
 
 FULL = 100.0
+#: the level of every interval here, two-sided
+LEVEL = 0.95
 #: a validation set and the held-out set it stands in for: a checkpoint is chosen on the first and reported
 #: on the second, so a delta on the first is also read under the second's mix of task types
 MIX_OF = {"d1-dev": "d1-test", "d1-real-dev": "d1-real", "d1-dev-b": "d1-test", "d1-real-dev-b": "d1-real"}
@@ -91,22 +112,28 @@ def pick_row(summary: dict, label: Optional[str] = None) -> dict:
     return rows[0]
 
 
+def _scores(row: dict) -> Dict[str, List[float]]:
+    """Each task's score in every run of a side: a merged row's ``task_scores``, or the one run's means."""
+    kept = row.get("task_scores")
+    return kept if kept else {t: [x] for t, x in (row.get("task_means") or {}).items()}
+
+
 def merge(summaries: Sequence[dict], label: Optional[str] = None) -> dict:
     """Several runs of one side as one summary, each task's score its mean over the runs that ran it.  The
     runs may be of two sets; their tasks pool and the set reads ``a+b``.  ``within`` lists what a run does
-    not share with the first (``differences``, and who ran it)."""
+    not share with the first (``differences``, and who ran it).  The row keeps each task's score in every
+    run (``task_scores``): the run-to-run spread is read from it (``task_spread``)."""
     if len(summaries) == 1:
         return summaries[0]
     rows = [pick_row(s, label) for s in summaries]
-    sums: Dict[str, float] = {}
-    counts: Counter = Counter()
+    scores: Dict[str, List[float]] = {}
     types: Dict[str, str] = {}
     for r in rows:
-        for t, x in (r.get("task_means") or {}).items():
-            sums[t] = sums.get(t, 0.0) + x
-            counts[t] += 1
+        for t, xs in _scores(r).items():
+            scores.setdefault(t, []).extend(xs)
         types.update(r.get("task_types") or {})
-    means = {t: sums[t] / counts[t] for t in sorted(sums)}
+    scores = {t: scores[t] for t in sorted(scores)}
+    means = {t: sum(xs) / len(xs) for t, xs in scores.items()}
     first, row0 = summaries[0], rows[0]
     within = []
     for s, r in zip(summaries[1:], rows[1:]):
@@ -115,7 +142,7 @@ def merge(summaries: Sequence[dict], label: Optional[str] = None) -> dict:
         said += [f"{k}: {ka.get(k)} against {kb.get(k)}" for k in WHO_KEYS if ka.get(k) != kb.get(k)]
         within += [f"{s.get('run_id')} against {first.get('run_id')}: {x}" for x in said]
     sets = list(dict.fromkeys(str(s.get("taskset")) for s in summaries))
-    row = dict(row0, task_means=means, task_types=types, effective_mean=mean(list(means.values())),
+    row = dict(row0, task_means=means, task_scores=scores, task_types=types, effective_mean=mean(list(means.values())),
                n_tasks=len(means), errors=sum(r.get("errors") or 0 for r in rows))
     return dict(first, run_id=" + ".join(str(s.get("run_id")) for s in summaries), taskset="+".join(sets),
                 rows=[row], runs=len(summaries), within=within,
@@ -133,11 +160,144 @@ def _r(x: Optional[float], digits: int = 2) -> Optional[float]:
     return None if x is None else round(x, digits)
 
 
-def _one(diffs: Sequence[float], types: Sequence[str], a: Sequence[float], b: Sequence[float]) -> dict:
+# ------------------------------------------------------------ the runs' own noise
+
+def _t_quantile(p: float, df: Optional[float]) -> float:
+    """Student's t quantile at ``p`` on ``df`` degrees of freedom, by the Cornish-Fisher series from the
+    normal's (within 1% from 3 degrees of freedom at the levels used here); ``df`` is held to 2 or more, and
+    None reads as the normal's."""
+    z = NormalDist().inv_cdf(p)
+    if df is None or df >= 1e6:
+        return z
+    v = max(float(df), 2.0)
+    g1 = (z ** 3 + z) / 4
+    g2 = (5 * z ** 5 + 16 * z ** 3 + 3 * z) / 96
+    g3 = (3 * z ** 7 + 19 * z ** 5 + 17 * z ** 3 - 15 * z) / 384
+    g4 = (79 * z ** 9 + 776 * z ** 7 + 1482 * z ** 5 - 1920 * z ** 3 - 945 * z) / 92160
+    return z + g1 / v + g2 / v ** 2 + g3 / v ** 3 + g4 / v ** 4
+
+
+def _var(xs: Sequence[float]) -> Optional[float]:
+    """The run-to-run variance of one task's scores (unbiased); None with fewer than two runs."""
+    n = len(xs)
+    if n < 2:
+        return None
+    m = sum(xs) / n
+    return sum((x - m) ** 2 for x in xs) / (n - 1)
+
+
+def task_spread(run: Dict[str, List[float]], base: Dict[str, List[float]],
+                lent: Optional[Dict[str, List[float]]] = None) -> Tuple[Optional[List[list]], dict]:
+    """What the run-to-run variance of each paired task's difference is made of, for ``_noise``: per task (in
+    the order of ``run``'s keys) a list of ``(key, variance, multiplier, degrees of freedom)``, one a side.
+    ``run`` and ``base`` give each task's score in every run of that side.
+
+    A side with two runs or more of a task has its own variance there, over its number of runs.  A side with
+    one run is lent the other side's variance on the task, else that of the ``lent`` runs (``--noise-from``),
+    under the lender's key: one estimate, so the two terms are not counted as two independent ones.  Where the
+    lender never varied on the task and this side scored otherwise, or nobody has two runs of the task, the
+    typical task's variance stands in (all the variances here, pooled by their degrees of freedom).
+
+    None when no task has two runs anywhere.  The second value says where the spread came from: whether it
+    was ``measured``, the pooled SD of a task (``task_sd``), and how many of the side-terms were the side's
+    ``own``, ``lent``, or the ``typical`` task's."""
+    sides = {"run": run, "base": base, "lent": lent or {}}
+    tasks = list(run)
+    var = {name: {t: _var(side.get(t) or []) for t in tasks} for name, side in sides.items()}
+    pool = [(len(sides[name][t]) - 1, v) for name in sides for t in tasks for v in [var[name][t]] if v is not None]
+    pool_df = sum(n for n, _ in pool)
+    info = {"measured": bool(pool_df), "task_sd": None, "own": 0, "lent": 0, "typical": 0}
+    if not pool_df:
+        return None, info
+    typical = sum(n * v for n, v in pool) / pool_df
+    info["task_sd"] = _r(math.sqrt(typical))
+    out = []
+    for t in tasks:
+        parts = []
+        for name, other in (("run", "base"), ("base", "run")):
+            xs = sides[name][t]
+            mult = 1.0 / len(xs)
+            if var[name][t] is not None:
+                parts.append(((t, name), var[name][t], mult, len(xs) - 1))
+                info["own"] += 1
+                continue
+            for lender in (other, "lent"):
+                v, ys = var[lender][t], sides[lender].get(t) or []
+                if v is None or (v == 0.0 and abs(xs[0] - ys[0]) > 1e-9):
+                    continue       # nothing to lend, or it never varied where this side scored otherwise
+                parts.append(((t, lender), v, mult, len(ys) - 1))
+                info["lent"] += 1
+                break
+            else:
+                parts.append(("typical", typical, mult, pool_df))
+                info["typical"] += 1
+        out.append(parts)
+    return out, info
+
+
+def _noise(weights: Sequence[float], spread: Sequence[list], gap: float) -> dict:
+    """The run-to-run noise of ``sum(weight * difference)`` over the tasks: its SD, Satterthwaite's degrees of
+    freedom and the interval about ``gap`` at ``LEVEL`` (Student's t).  Terms under one key share one
+    variance estimate, so their multipliers add before the estimate is weighed."""
+    held: Dict[object, list] = {}
+    for w, parts in zip(weights, spread):
+        for key, v, mult, df in parts:
+            c = held.setdefault(key, [0.0, v, df])
+            c[0] += w * w * mult
+    terms = [(c * v, df) for c, v, df in held.values() if c * v > 0.0]
+    total = sum(x for x, _ in terms)
+    if total <= 0.0:
+        return {"sd": 0.0, "df": None, "low": gap, "high": gap}
+    df = total ** 2 / sum(x * x / n for x, n in terms)
+    half = _t_quantile(1 - (1 - LEVEL) / 2, df) * math.sqrt(total)
+    return {"sd": math.sqrt(total), "df": df, "low": gap - half, "high": gap + half}
+
+
+def _each_weight(strata: Sequence[str], weights: Dict[str, float]) -> List[float]:
+    """Each task's weight under a mix: its type's share (the types held weighed up to the whole) over the
+    type's tasks here; nothing for a type the mix does not hold."""
+    n = Counter(map(str, strata))
+    held = {t: weights[t] for t in n if weights.get(t, 0.0) > 0.0}
+    covered = sum(held.values())
+    return [held[s] / covered / n[s] if s in held else 0.0 for s in map(str, strata)]
+
+
+def own_gaps(scores: Sequence[List[float]], weights: Sequence[float]) -> Optional[List[float]]:
+    """A side's runs read against each other: for each run, the weighed mean over the tasks of its score less
+    the mean of the side's other runs.  It is the gap the same file gives against itself, with no model of the
+    noise.  None unless every task has the same two runs or more."""
+    counts = {len(xs) for xs in scores}
+    if len(counts) != 1 or min(counts) < 2:
+        return None
+    k = counts.pop()
+    return [_r(sum(w * (xs[j] - (sum(xs) - xs[j]) / (k - 1)) for xs, w in zip(scores, weights))) for j in range(k)]
+
+
+def _noise_keys(x: Optional[dict]) -> dict:
+    """``_noise`` as the keys a reading carries (all None when the runs' noise was not measured)."""
+    if x is None:
+        return {"noise_sd": None, "noise_df": None, "noise_low": None, "noise_high": None, "noise_separated": None}
+    return {"noise_sd": _r(x["sd"], 4), "noise_df": _r(x["df"], 1), "noise_low": _r(x["low"]),
+            "noise_high": _r(x["high"]), "noise_separated": bool(x["low"] > 0 or x["high"] < 0)}
+
+
+def more_often(x: int, n: int, y: int, m: int) -> float:
+    """The chance, were the two sides alike, that the run's ``n`` episodes hold ``x`` or more of the ``x + y``
+    cases the ``n + m`` episodes hold between them (Fisher's exact test, one side).  Episodes are taken as
+    alike but for their side; a task prone to the case makes that a little generous."""
+    cases = x + y
+    return (sum(math.comb(n, i) * math.comb(m, cases - i) for i in range(x, min(n, cases) + 1))
+            / math.comb(n + m, cases))
+
+
+def _one(diffs: Sequence[float], types: Sequence[str], a: Sequence[float], b: Sequence[float],
+         spread: Optional[Sequence[list]] = None) -> dict:
     lo, hi = bootstrap(diffs, types)
+    n = len(diffs)
+    noise = None if spread is None or not n else _noise([1.0 / n] * n, spread, mean(diffs))
     return {"n_tasks": len(diffs), "run_mean": _r(mean(a)), "base_mean": _r(mean(b)), "gap": _r(mean(diffs)),
             "ci_low": _r(lo), "ci_high": _r(hi),
-            "separated": bool(lo is not None and (lo > 0 or hi < 0)),
+            "separated": bool(lo is not None and (lo > 0 or hi < 0)), **_noise_keys(noise),
             "better": sum(d > 0 for d in diffs), "worse": sum(d < 0 for d in diffs),
             "same": sum(d == 0 for d in diffs),
             "run_full": sum(x >= FULL for x in a), "base_full": sum(x >= FULL for x in b),
@@ -156,12 +316,13 @@ def type_mix(taskset: str, root=None) -> Dict[str, float]:
 
 
 def under_mix(diffs: Sequence[float], a: Sequence[float], b: Sequence[float], strata: Sequence[str],
-              weights: Dict[str, float], of: str) -> dict:
+              weights: Dict[str, float], of: str, spread: Optional[Sequence[list]] = None) -> dict:
     """The paired gap with each task type weighed as ``weights`` has it (the shares of the set ``of``), in
     place of the shares the runs' own set holds its types in: each type's mean over its tasks, times the
     type's weight.  A type of the mix with no paired task is left out and named, and the others are weighed
     up to make the whole; a type the mix does not hold weighs nothing and is named too.  The interval
-    resamples the tasks within each type, as the board's does (with two tasks a type it is a narrow one)."""
+    resamples the tasks within each type, as the board's does (with two tasks a type it is a narrow one);
+    ``spread`` (``task_spread``) adds the interval from the runs' own noise under the same weights."""
     by: Dict[str, List[int]] = {}
     for i, s in enumerate(strata):
         by.setdefault(str(s), []).append(i)
@@ -172,7 +333,8 @@ def under_mix(diffs: Sequence[float], a: Sequence[float], b: Sequence[float], st
            "missing_types": sorted(t for t, w in weights.items() if w > 0.0 and t not in by),
            "unweighted_types": sorted(t for t in by if weights.get(t, 0.0) <= 0.0)}
     if not held:
-        return dict(out, run_mean=None, base_mean=None, gap=None, ci_low=None, ci_high=None, separated=False)
+        return dict(out, run_mean=None, base_mean=None, gap=None, ci_low=None, ci_high=None, separated=False,
+                    **_noise_keys(None))
     w = {t: weights[t] / covered for t in held}
 
     def weighed(values: Sequence[float]) -> float:
@@ -183,8 +345,11 @@ def under_mix(diffs: Sequence[float], a: Sequence[float], b: Sequence[float], st
     stats = sorted(sum(wt * sum(rng.choices(pool, k=len(pool))) / len(pool) for wt, pool in pools)
                    for _ in range(BOOTSTRAP))
     lo, hi = stats[round(0.025 * (BOOTSTRAP - 1))], stats[round(0.975 * (BOOTSTRAP - 1))]
+    noise = None
+    if spread is not None:
+        noise = _noise(_each_weight(strata, weights), spread, weighed(diffs))
     return dict(out, run_mean=_r(weighed(a)), base_mean=_r(weighed(b)), gap=_r(weighed(diffs)),
-                ci_low=_r(lo), ci_high=_r(hi), separated=bool(lo > 0 or hi < 0))
+                ci_low=_r(lo), ci_high=_r(hi), separated=bool(lo > 0 or hi < 0), **_noise_keys(noise))
 
 
 def differences(run: dict, base: dict, run_row: dict, base_row: dict) -> List[str]:
@@ -216,10 +381,12 @@ def differences(run: dict, base: dict, run_row: dict, base_row: dict) -> List[st
 
 
 def delta(run: dict, base: dict, row: Optional[str] = None, base_row: Optional[str] = None,
-          mix: Optional[str] = AUTO, root=None) -> dict:
+          mix: Optional[str] = AUTO, root=None, noise: Optional[dict] = None) -> dict:
     """``run`` minus ``base``, paired by task, from two summaries.  ``mix``: the task set whose shares of
     task types the gap is also given under (``under_mix``); ``AUTO`` for the set ``MIX_OF`` names for the
-    runs' own, None or ``"none"`` for no second reading.  ``root`` is where that set's manifest is read."""
+    runs' own, None or ``"none"`` for no second reading.  ``root`` is where that set's manifest is read.
+    ``noise``: a merged summary of two runs or more of the same tasks, whose run-to-run spread is lent to a
+    side that has one run when the other side has one too (``task_spread``)."""
     g, h = pick_row(run, row), pick_row(base, base_row)
     ma: Dict[str, float] = g.get("task_means") or {}
     mb: Dict[str, float] = h.get("task_means") or {}
@@ -230,11 +397,16 @@ def delta(run: dict, base: dict, row: Optional[str] = None, base_row: Optional[s
     a, b = [ma[t] for t in shared], [mb[t] for t in shared]
     diffs = [x - y for x, y in zip(a, b)]
     strata = [str(types.get(t)) for t in shared]
+    sa, sb = _scores(g), _scores(h)
+    lent = _scores(pick_row(noise)) if noise else {}
+    spread, spread_info = task_spread({t: sa[t] for t in shared}, {t: sb[t] for t in shared},
+                                      {t: lent[t] for t in shared if t in lent})
     by_type = []
     for name in sorted(set(strata)):
         idx = [i for i, s in enumerate(strata) if s == name]
         by_type.append({"task_type": name, **_one([diffs[i] for i in idx], [name] * len(idx),
-                                                   [a[i] for i in idx], [b[i] for i in idx])})
+                                                   [a[i] for i in idx], [b[i] for i in idx],
+                                                   None if spread is None else [spread[i] for i in idx])})
     of = mix
     if mix == AUTO:   # a validation set, read as the held-out set it stands in for weighs its types
         of = _mix_of(run.get("taskset")) if run.get("taskset") == base.get("taskset") else None
@@ -247,7 +419,12 @@ def delta(run: dict, base: dict, row: Optional[str] = None, base_row: Optional[s
                 raise ValueError(f"no manifest for the task set {of!r} to take a mix of task types from")
             weights = {}
         if weights:
-            weighed = under_mix(diffs, a, b, strata, weights, of)
+            weighed = under_mix(diffs, a, b, strata, weights, of, spread)
+    plain = [1.0 / len(shared)] * len(shared)
+    mixed = _each_weight(strata, weights) if weighed and weighed.get("gap") is not None else None
+    own = {name: {"all": own_gaps([scores[t] for t in shared], plain),
+                  "mix": None if mixed is None else own_gaps([scores[t] for t in shared], mixed)}
+           for name, scores in (("run", sa), ("base", sb))}
     unlike = differences(run, base, g, h)
     for name, s in (("the run", run), ("the base", base)):
         unlike += [f"within {name}'s runs, {x}" for x in s.get("within") or []]
@@ -257,7 +434,8 @@ def delta(run: dict, base: dict, row: Optional[str] = None, base_row: Optional[s
                      "n_tasks": h.get("n_tasks"), "errors": h.get("errors"), "runs": base.get("runs", 1)},
             "taskset": run.get("taskset"),
             "only_run": sorted(set(ma) - set(mb)), "only_base": sorted(set(mb) - set(ma)),
-            "all": _one(diffs, strata, a, b), "mix": weighed, "by_task_type": by_type,
+            "all": _one(diffs, strata, a, b, spread), "mix": weighed, "by_task_type": by_type,
+            "noise": dict(spread_info, lent_by=noise.get("run_id") if noise else None), "own_gaps": own,
             "tasks": {t: {"run": _r(x, 4), "base": _r(y, 4), "task_type": s}
                       for t, x, y, s in zip(shared, a, b, strata)},
             "not_like_for_like": unlike}
@@ -409,6 +587,11 @@ def with_behaviour(d: dict, run_dirs, base_dirs) -> dict:
     Gate A read from both (``gate_a``): None when no folder has its episode files."""
     tasks = set(d["tasks"])
     run, base = behaviour(run_dirs, d["run"]["label"], tasks), behaviour(base_dirs, d["base"]["label"], tasks)
+    for side, dirs, label in ((run, run_dirs, d["run"]["label"]), (base, base_dirs, d["base"]["label"])):
+        each = [dirs] if isinstance(dirs, (str, Path)) else list(dirs)
+        if side is not None and len(each) > 1:      # the range of the side's own runs (Gate A reads the base's)
+            side["failed_share_by_run"] = [x["failed_share"] for x in (behaviour(e, label, tasks) for e in each)
+                                           if x and x.get("failed_share") is not None]
     d["behaviour"] = (None if run is None and base is None
                       else {"long_steps": LONG_STEPS, "stuck_run": STUCK_RUN, "run": run, "base": base})
     d["gate_a"] = gate_a(d)
@@ -417,9 +600,12 @@ def with_behaviour(d: dict, run_dirs, base_dirs) -> dict:
 
 # ------------------------------------------------------------ Gate A (FIX_PLAN.md §4)
 
-#: the gate's numbers (FIX_PLAN.md §4, Robert's to change): the paired gap's floor, a type's loss with every task
-#: worse, and how far above the base's share the run's failed calls, stuck episodes and endings without a submit go
+#: the gate's numbers (FIX_PLAN.md §4, Robert's to change): the paired gap's floor, a type's loss, and how far
+#: above the base's share the run's failed calls, stuck episodes and endings without a submit go
 GATE_GAP, GATE_TYPE_LOSS, GATE_FAILED_SHARE, GATE_EPISODE_SHARE = -3.0, -20.0, 0.05, 0.02
+#: a count past its line fails when chance alone would put it on the run's side less often than this
+GATE_CHANCE = 0.05
+TYPE_LINE = "no task type loses 20 points beyond the noise"
 
 
 def _share(side: Optional[dict], key: str) -> Optional[float]:
@@ -428,41 +614,110 @@ def _share(side: Optional[dict], key: str) -> Optional[float]:
     return side[key] / side["episodes"]
 
 
+def _chance(p: float) -> str:
+    if p >= 0.4:
+        return "as often as not"
+    return "under 1 in 1,000,000" if p < 1e-6 else f"1 in {round(1 / p):,}"
+
+
+def _own_lines(d: dict, key: str) -> str:
+    """Each side's runs read against each other (``own_gaps``), as a sentence; empty when no side has two."""
+    said = ""
+    for name in ("base", "run"):
+        gaps = ((d.get("own_gaps") or {}).get(name) or {}).get(key)
+        if gaps:
+            said += (f" Each of the {name}'s {len(gaps)} runs read against its other runs"
+                     + (" under this mix" if key == "mix" else "") + f": {', '.join(_signed(x) for x in gaps)}.")
+    return said
+
+
 def gate_a(d: dict) -> List[dict]:
-    """The "no harm" gate, one line each: ``{"line", "passed" (None when it cannot be told), "said"}``.  On a real
-    validation set the gap is read under the held-out set's mix, as the plan reads it."""
+    """The "no harm" gate, one line each: ``{"line", "state", "passed", "said"}``.  ``state`` is ``"pass"``,
+    ``"fail"``, ``"open"`` (past the line's number and inside the noise: not settled) or None (it cannot be
+    told: no episode files); ``passed`` is True for a pass, False for a fail and None otherwise.  On a real
+    validation set the gap is read under the held-out set's mix, as the plan reads it.
+
+    - The gap passes at the floor or above; below it, it fails when its interval with the runs' noise lies
+      wholly below the floor, and is open when the interval reaches the floor.  With one run a side and no
+      spread lent, the noise is not measured, and a gap below the floor is open.
+    - A type is lost when it is ``GATE_TYPE_LOSS`` down or worse and its interval lies wholly below zero, the
+      interval widened for the number of types looked at (Bonferroni).  A type that far down and inside the
+      noise leaves the line open.
+    - The calls that fail pass within the allowance of the base's share over all its runs, and fail past the
+      allowance above the worst of the base's own runs.
+    - The episode counts pass within the allowance of the base's share; past it they fail when chance alone
+      would put that many on the run's side less than 1 time in 20 (``more_often``), and are open otherwise.
+    - The drawing's own entities deleted: none, as before."""
     o, m, b = d["all"], d.get("mix"), d.get("behaviour") or {}
     run, base = b.get("run"), b.get("base")
     lines = []
 
-    def add(line: str, passed: Optional[bool], said: str) -> None:
-        lines.append({"line": line, "passed": passed, "said": said})
+    def add(line: str, state: Optional[str], said: str) -> None:
+        lines.append({"line": line, "state": state, "passed": {"pass": True, "fail": False}.get(state),
+                      "said": said})
 
     weighed = m is not None and m.get("of") == "d1-real" and m.get("gap") is not None
-    gap = m["gap"] if weighed else o["gap"]
-    add("the paired gap", None if gap is None else gap >= GATE_GAP,
-        f"{_signed(gap)}" + (" under `d1-real`'s mix" if weighed else "") + f", floor {GATE_GAP:+.0f}")
-    lost = [t["task_type"] for t in d["by_task_type"]
-            if t["gap"] is not None and t["gap"] <= GATE_TYPE_LOSS and t["worse"] == t["n_tasks"]]
-    add("no task type loses 20 points with every task worse", not lost, ", ".join(lost) or "none does")
+    read = m if weighed else o
+    gap, lo, hi = read["gap"], read.get("noise_low"), read.get("noise_high")
+    under = " under `d1-real`'s mix" if weighed else ""
+    if gap is None:
+        add("the paired gap", None, "no gap")
+    elif lo is None:
+        add("the paired gap", "pass" if gap >= GATE_GAP else "open",
+            f"{_signed(gap)}{under}, floor {GATE_GAP:+.0f}; one run a side, so the runs' noise is not measured")
+    else:
+        add("the paired gap", "pass" if gap >= GATE_GAP else "fail" if hi < GATE_GAP else "open",
+            f"{_signed(gap)}{under} ({_signed(lo)} to {_signed(hi)} with the runs' noise), floor {GATE_GAP:+.0f}")
+
+    types = [t for t in d["by_task_type"] if t["gap"] is not None]
+    down = [t for t in types if t["gap"] <= GATE_TYPE_LOSS]
+    level = 1 - (1 - LEVEL) / 2 / max(len(types), 1)
+    lost = [t for t in down if t.get("noise_sd") is not None
+            and t["gap"] + _t_quantile(level, t.get("noise_df")) * t["noise_sd"] < 0]
+    named = lambda ts: ", ".join(f"{t['task_type']} {_signed(t['gap'])}" for t in ts)   # noqa: E731
+    if not down:
+        add(TYPE_LINE, "pass", "none is 20 points down")
+    elif lost:
+        rest = [t for t in down if t not in lost]
+        add(TYPE_LINE, "fail", named(lost) + (f"; inside the noise: {named(rest)}" if rest else ""))
+    else:
+        add(TYPE_LINE, "open", named(down) + (": inside the noise" if o.get("noise_low") is not None
+                                              else ": the runs' noise is not measured"))
     if run is None or base is None:
         for line in ("calls that fail", "episodes with one failure 3 times running", "episodes without a submit",
                      "the drawing's own entities deleted", "submits at 0 that claim the work done"):
             add(line, None, "no episode files on one side")
         return lines
+
     rs, bs = run.get("failed_share"), base.get("failed_share")
-    add("calls that fail", None if rs is None or bs is None else rs <= bs + GATE_FAILED_SHARE,
-        f"{_pct(rs)} against {_pct(bs)}, at most {100 * GATE_FAILED_SHARE:.0f} points more")
-    for line, key in (("episodes with one failure 3 times running", "stuck_episodes"),
-                      ("episodes without a submit", "not_submitted")):
-        r, s = _share(run, key), _share(base, key)
-        add(line, None if r is None or s is None else r <= s + GATE_EPISODE_SHARE,
-            f"{_pct(r)} against {_pct(s)}, at most {100 * GATE_EPISODE_SHARE:.0f} in 100 more")
-    add("the drawing's own entities deleted", run["own_deleted"] == 0,
+    if rs is None or bs is None:
+        add("calls that fail", None, "no calls on one side")
+    else:
+        own = base.get("failed_share_by_run") or []
+        worst = max(own + [bs])
+        add("calls that fail",
+            "pass" if rs <= bs + GATE_FAILED_SHARE else "fail" if rs > worst + GATE_FAILED_SHARE else "open",
+            f"{_pct(rs)} against {_pct(bs)}" + (f" (its runs {_pct(min(own))} to {_pct(max(own))})" if len(own) > 1 else "")
+            + f", at most {100 * GATE_FAILED_SHARE:.0f} points more")
+
+    def counted(line: str, key: str, allowance: float, how: str) -> None:
+        x, n, y, k = run.get(key), run.get("episodes"), base.get(key), base.get("episodes")
+        if x is None or y is None or not n or not k:
+            add(line, None, "no episodes on one side")
+            return
+        said = f"{x} of {n} episodes ({_pct(x / n)}) against {y} of {k} ({_pct(y / k)}), {how}"
+        if x / n <= y / k + allowance:
+            add(line, "pass", said)
+            return
+        chance = more_often(x, n, y, k)
+        add(line, "fail" if chance < GATE_CHANCE else "open", f"{said}; by chance {_chance(chance)}")
+
+    more = f"at most {100 * GATE_EPISODE_SHARE:.0f} in 100 more"
+    counted("episodes with one failure 3 times running", "stuck_episodes", GATE_EPISODE_SHARE, more)
+    counted("episodes without a submit", "not_submitted", GATE_EPISODE_SHARE, more)
+    add("the drawing's own entities deleted", "pass" if run["own_deleted"] == 0 else "fail",
         f"{run['own_deleted']} in {run['own_deleted_episodes']} episode(s); the base {base['own_deleted']}")
-    r, s = _share(run, "done_at_zero"), _share(base, "done_at_zero")
-    add("submits at 0 that claim the work done", None if r is None or s is None else r <= s,
-        f"{run['done_at_zero']} of {run['episodes']} episodes against {base['done_at_zero']} of {base['episodes']}")
+    counted("submits at 0 that claim the work done", "done_at_zero", 0.0, "no more often than the base's")
     return lines
 
 
@@ -478,9 +733,18 @@ def _signed(x: Optional[float]) -> str:
     return "-" if x is None else f"{x:+.1f}"
 
 
+def _read(o: dict) -> Tuple[Optional[float], Optional[float], bool, bool]:
+    """The interval a reading leads with: the runs' own noise where it was measured, else the board's (low,
+    high, separated from zero, and whether it is the runs' noise)."""
+    if o.get("noise_low") is not None:
+        return o["noise_low"], o["noise_high"], bool(o["noise_separated"]), True
+    return o.get("ci_low"), o.get("ci_high"), bool(o.get("separated")), False
+
+
 def _row(name: str, o: dict, share: Optional[str] = None) -> str:
+    lo, hi = _read(o)[:2]
     return (f"| {name} | {o['n_tasks']} | {_f(o['base_mean'])} | {_f(o['run_mean'])} | {_signed(o['gap'])} | "
-            f"{_signed(o['ci_low'])} to {_signed(o['ci_high'])} | {o['better']} / {o['worse']} / {o['same']} | "
+            f"{_signed(lo)} to {_signed(hi)} | {o['better']} / {o['worse']} / {o['same']} | "
             f"{o['base_full']} | {o['run_full']} | +{o['gained_full']} / -{o['lost_full']} |"
             + ("" if share is None else f" {share} |"))
 
@@ -493,9 +757,9 @@ def _mix_lines(d: dict) -> List[str]:
     of = f"`{m['of']}`"
     if m["gap"] is None:
         return [f"No task here is of a type {of} holds, so there is no reading under its mix of task types.", ""]
-    said = (f"**Under {of}'s mix of task types: {_signed(m['gap'])} ({_signed(m['ci_low'])} to "
-            f"{_signed(m['ci_high'])}, 95%), "
-            + ("separated from zero" if m["separated"] else "not separated from zero")
+    lo, hi, apart, noisy = _read(m)
+    said = (f"**Under {of}'s mix of task types: {_signed(m['gap'])} ({_signed(lo)} to {_signed(hi)}, 95%), "
+            + ("separated from zero" if apart else "not separated from zero")
             + f"**: {_f(m['base_mean'])} to {_f(m['run_mean'])}. {of} holds its task types in other shares than "
               f"`{d['taskset']}` does; here each type weighs what it weighs there (the table's last column).")
     if m["missing_types"]:
@@ -503,7 +767,36 @@ def _mix_lines(d: dict) -> List[str]:
                  f"{100 * (1 - m['covered']):.0f}% of its tasks: {', '.join(m['missing_types'])}.")
     if m["unweighted_types"]:
         said += f" Not in {of}, and weighing nothing: {', '.join(m['unweighted_types'])}."
-    return [said, ""]
+    if noisy:
+        said += f" Resampling the tasks, as the board does: {_signed(m['ci_low'])} to {_signed(m['ci_high'])}."
+    return [said + _own_lines(d, "mix"), ""]
+
+
+def _noise_lines(d: dict) -> List[str]:
+    """Where the headline's interval comes from, in a paragraph: the runs' own noise, or what is missing."""
+    o, n = d["all"], d.get("noise") or {}
+    if o.get("noise_low") is None:
+        return ["One run a side: the interval resamples the tasks, as the board's does, and leaves out what the "
+                "same two files run again would give. At two or three tasks a type that is the larger part, and "
+                "such an interval has called a base different from itself. `--run-also`, `--base-also` or "
+                "`--noise-from` measure it.", ""]
+    kr, kb = d["run"].get("runs", 1), d["base"].get("runs", 1)
+    if kr > 1 and kb > 1:
+        source = f"over each side's own runs ({kr} and {kb})"
+    elif kb > 1:
+        source = f"over the base's {kb} runs, the run (one run) taken to be as noisy task for task"
+    elif kr > 1:
+        source = f"over the run's {kr} runs, the base (one run) taken to be as noisy task for task"
+    else:
+        source = "over the runs `--noise-from` names, both sides taken to be as noisy task for task"
+    said = ("The interval is what the same two files, run again, would give on these tasks: each task's "
+            f"run-to-run spread, {source}; a task moves by SD {_f(n.get('task_sd'))} from run to run.")
+    if n.get("typical"):
+        said += (f" {n['typical']} score(s) stand where those runs never varied, or had one run, and are given "
+                 "the typical task's spread.")
+    said += (f" Resampling the tasks instead, as the board does, gives {_signed(o['ci_low'])} to "
+             f"{_signed(o['ci_high'])}, which leaves that out.")
+    return [said + _own_lines(d, "all"), ""]
 
 
 def _count(x) -> str:
@@ -519,14 +812,24 @@ def _gate_lines(d: dict) -> List[str]:
     g = d.get("gate_a")
     if not g:
         return []
-    word = {True: "pass", False: "**fail**", None: "cannot tell"}
-    failed = [x["line"] for x in g if x["passed"] is False]
-    unknown = [x["line"] for x in g if x["passed"] is None]
-    verdict = ("**fails**: " + "; ".join(failed)) if failed else (
-        "cannot be told: " + "; ".join(unknown) if unknown else "**passes**")
+    word = {"pass": "pass", "fail": "**fail**", "open": "not settled", None: "cannot tell"}
+    said = {state: [x["line"] for x in g if x["state"] == state] for state in ("fail", "open", None)}
+    if said["fail"]:
+        verdict = "**fails**: " + "; ".join(said["fail"])
+        if said["open"]:
+            verdict += ". Not settled: " + "; ".join(said["open"])
+    elif said["open"]:
+        verdict = ("is **not settled**: " + "; ".join(said["open"])
+                   + ". Nothing fails; more runs a side, or more tasks, would settle it")
+    else:
+        verdict = "cannot be told: " + "; ".join(said[None]) if said[None] else "**passes**"
+    if said[None] and (said["fail"] or said["open"]):
+        verdict += ". Cannot be told: " + "; ".join(said[None])
     return (["## Gate A, no harm (FIX_PLAN.md §4)", "", f"Gate A {verdict}.", "",
+             "A line fails when the run is past it by more than the runs' own noise, or than chance (1 in 20); "
+             "it is not settled when the run is past its number and inside the noise.", "",
              "| line | | read |", "|---|---|---|"]
-            + [f"| {x['line']} | {word[x['passed']]} | {x['said']} |" for x in g] + [""])
+            + [f"| {x['line']} | {word[x['state']]} | {x['said']} |" for x in g] + [""])
 
 
 def _behaviour_lines(d: dict) -> List[str]:
@@ -577,16 +880,18 @@ def render(d: dict) -> str:
     """The delta as markdown: the headline, the same under the held-out set's mix of task types, the table
     by task type, what is not like for like, and how the episodes went."""
     o = d["all"]
+    lo, hi, apart, _ = _read(o)
     lines = [f"# {d['run']['run_id']} minus {d['base']['run_id']}", "",
              f"Set `{d['taskset']}`, paired on the {o['n_tasks']} tasks both ran. "
              f"Run: {d['run']['label']}. Base: {d['base']['label']}."
              + ("" if d["run"].get("runs", 1) == d["base"].get("runs", 1) == 1 else
                 f" Runs a side: {d['run'].get('runs', 1)} and {d['base'].get('runs', 1)}; a task's score is its mean "
                 "over the runs that ran it."), "",
-             f"**Effective {_signed(o['gap'])} ({_signed(o['ci_low'])} to {_signed(o['ci_high'])}, 95%), "
-             + ("separated from zero" if o["separated"] else "not separated from zero")
+             f"**Effective {_signed(o['gap'])} ({_signed(lo)} to {_signed(hi)}, 95%), "
+             + ("separated from zero" if apart else "not separated from zero")
              + f"**: {_f(o['base_mean'])} to {_f(o['run_mean'])}. Tasks at 100: {o['base_full']} to "
                f"{o['run_full']} ({o['gained_full']} gained, {o['lost_full']} lost).", ""]
+    lines += _noise_lines(d)
     lines += _mix_lines(d)
     for name, ids in (("run", d["only_run"]), ("base", d["only_base"])):
         if ids:

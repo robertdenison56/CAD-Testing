@@ -67,5 +67,9 @@ the Stage 1 chain to end and for all four keys to be listed, then runs each file
 
     PYTHONPATH="$PWD/src" .venv/bin/python -m roaddraft.eval delta RUN BASE_R1 --base-also BASE_R2 --base-also BASE_R3
 
-A file that passes Gate A and keeps a gain goes to three runs. Then `FIX_PLAN.md` Stage 2's two outcomes: strength
-is a lever (Stage 4's gentle arm becomes the control), or the harm and the gain fall together (the data carries it).
+One run reads a gap beyond ±8.2 on `d1-dev` and nothing under about ±20 on `d1-real-dev` under the mix
+(`FIX_PLAN.md`, Stage 1, "Read 2026-12-01"): the real sheets are read by Gate A's behaviour lines. A file whose
+Gate A does not fail and that keeps a gain on `d1-dev` goes to three runs. To set two of the files against each
+other, each with its one run, lend them the base's spread: `--noise-from BASE_R1 --noise-from BASE_R2 --noise-from
+BASE_R3`. Then `FIX_PLAN.md` Stage 2's two outcomes: strength is a lever (Stage 4's gentle arm becomes the
+control), or the harm and the gain fall together (the data carries it).

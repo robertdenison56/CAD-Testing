@@ -200,6 +200,12 @@ episode files, `FIX_PLAN.md` §10):
 Read: the real set moves the real types it holds and loses more on everything else; more training loses more. This
 run's data and recipe are not carried on. What comes next is `FIX_PLAN.md`.
 
+Read again on 2026-12-01 against three runs of the base under the checkpoints' own turn cap (`FIX_PLAN.md`,
+Stage 1, "Read 2026-12-01"): on `d1-dev` step 48 is -11.3 and step 96 -13.5, both beyond the ±8.2 that is noise
+for one run against three. On `d1-real-dev` the base differs from itself by as much as the checkpoints differ
+from it (one run against the other two: +17.0, -12.3, -4.7 under the mix), so the table's "separated" for step
+96 there (-8.1) does not hold; what holds on the real dev sheets is how the episodes went.
+
 Run folders, under `results/e3-lms`: `e3-<set>-qwen3.5-9b[-t1real-s48|-t1real-s96]-q4km-lms-single-vague-nothink-pin1`
 for the sets `d1-dev`, `d1-real-dev` and `d1-real`. The numbers:
 `PYTHONPATH="$PWD/src" .venv/bin/python -m roaddraft.eval delta RUN BASE [--mix d1-real]`.

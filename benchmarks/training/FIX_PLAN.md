@@ -159,6 +159,21 @@ the text pilots, and the probes as a guard.
 
 The numbers are my proposal (decision 2).
 
+**How the lines are read (2026-12-01, Robert: "Yes, fix both").** The first version read each line from the
+numbers as they fell, and failed the base against itself in five readings of six (Stage 1, "Read 2026-12-01").
+The numbers stand; each line now has three answers:
+
+- it **passes** at its number;
+- past its number it **fails** only when the excess is more than the runs' own noise (the gap and a task type,
+  by `eval delta`'s interval from each task's run-to-run spread, a type's interval widened for the number of
+  types looked at) or more than chance (the episode counts, 1 in 20 by Fisher's exact test; the calls that fail,
+  past the allowance above the worst of the base's own runs);
+- otherwise it is **not settled**, and more runs a side or more tasks settle it.
+
+"With every task worse" is gone from the type line: at three tasks a type it happened between the base's own
+runs in every reading. The drawing's own entities deleted is as it was: none. A fail stops a checkpoint; it has
+passed when every line passes. Gate B's "separated from zero" is read by the same interval.
+
 ## 5. The plan
 
 ### Stage 0. The record and the checks (free, one session)
@@ -184,6 +199,9 @@ The numbers are my proposal (decision 2).
    project work. The validation loss is split by sheet from here on.
 
 With these: 150 seeded tasks at three runs a side reads to ±2.1, 33 real tasks at three runs to ±4.5.
+(Wrong, corrected 2026-12-01 from the base's three runs, below: those are one side's mean with every task
+weighing the same. A difference of 150 seeded tasks at three runs a side reads to about ±3.2; the real set
+under `d1-real`'s mix to ±12.4 on the 24 tasks and about ±10 with the 9 of `-b`.)
 
 **Done 2026-11-30.** The capped base is `models.json` `qwen3.5-9b-cap` (the board entry untouched); its three
 runs on `d1-dev` and `d1-real-dev` (suffixes `pin1`, `pin1-r2`, `pin1-r3`) went to the PC that evening, followed
@@ -196,6 +214,84 @@ Route 70 SC-1 (PPM-128, stations 199+50 to 209+50, the only sheet of it, 11 task
 (PPM-145, 147, 149, the three stages of 93+40 to 108+50, 33 tasks): 44 tasks, a quarter of `d1-train-real`.
 The pin cannot build tasks on the rebuilt training sheets, so `d1-real-held` is made, and those sheets kept out
 of a draw, with Stage 3's draw (item 7). `eval delta` takes `--run-also` and `--base-also` and prints Gate A.
+
+**Read 2026-12-01: the base's three runs.** (The Mac restarted at 23:41 on Nov 30, out of memory, with run 3
+at 23 of 24 on `d1-real-dev`; it was carried on with `--resume` and ended at 00:02. Every read is kept in
+`results/e3-lms/reads-2026-12-01/`, with `read.sh` and `noise.py` that made them.)
+
+| | `d1-dev` (50 tasks) | `d1-real-dev` (24), every task alike | `d1-real-dev` under `d1-real`'s mix |
+|---|---:|---:|---:|
+| the capped base, runs 1, 2, 3 | 70.2, 66.7, 65.0 | 67.9, 54.5, 55.6 | 75.5, 56.0, 61.1 |
+| their mean | 67.3 | 59.4 | 64.2 |
+| the base without the cap, its one run | 64.2 | 58.0 | 64.9 |
+| the cap's effect (`eval delta`'s interval) | +3.1 (-3.4 to +9.8) | +1.3 (-2.8 to +5.5) | -0.7 (-7.6 to +6.0) |
+| SD of one run's mean: seen over the three, and from each task's own spread | 2.7, 3.4 | 7.5, 3.9 | 10.1, 7.0 |
+| a gap that is noise at 95%: one run against three, three against three (`eval delta`, as fixed below) | ±8.2, ±5.5 | ±10.4, ±6.6 | ±19.8, ±12.4 |
+
+A task's score moves by an SD of 23.9 from run to run on `d1-dev` and 19.3 on `d1-real-dev`. Under `d1-real`'s
+mix the 24 real tasks weigh as 13: construction callouts and draw-alignment carry a quarter each on two tasks.
+The last row is from each task's own spread with the tasks taken as independent (Student's t on Satterthwaite's
+degrees of freedom: under the mix four tasks carry half the weight, so few); on the real set the three runs
+spread wider than that (run 1 was high on many tasks at once), and three runs cannot say whether by chance.
+
+1. **The cap does not move the base.** The capped base is the standing baseline.
+2. **`eval delta`'s interval is too narrow for one run.** It resamples the tasks within a type, two or three a
+   type, and holds little of the run-to-run noise. Each base run read against the other two: on `d1-dev` +4.4,
+   -1.0, -3.4, none separated; on `d1-real-dev` +12.9 (+5.8 to +20.0) and -7.2 (-13.9 to -0.6), both called
+   separated, and -5.7; under the mix +17.0 (+9.3 to +24.5), called separated, -12.3 and -4.7. The same file
+   against itself. The one "separated" on `d1-real-dev` so far (`T1_REAL.md` §8, step 96 under the mix, -8.1)
+   does not hold; `T1.md`'s reads there were not separated.
+3. **Gate A fails the base against itself**: in three readings of three on `d1-dev` and two of three on
+   `d1-real-dev`. The type line trips every time on `d1-dev` (between the base's own runs a type moves by up to
+   50 points; curve-callouts -33.3, sheet-setup -31.5 and draw-alignment -37.5 with every task worse) and once
+   on the real set (plan sheet -35.3). The -3 floor trips at -3.4, and at -12.3 and -4.7 on the real set. One
+   run had 4% of its episodes stuck against none in the others (2 in 100 allowed), on each set; one had a
+   "done" at 0 against none.
+4. **The trained files against the three runs.** What holds is what lies outside the base's own range:
+
+| | `d1-dev` | outside the base's own range (its three runs in brackets) | `d1-real-dev` under the mix |
+|---|---|---|---|
+| T1 (the v2 file, repeat penalty 1.0) | 79.2, **+11.9** (+3.8 to +20.1): a gain | `d1-dev`: calls that fail 17.5% (3.3 to 5.9%), episodes stuck 16.0% (0 to 4.0%), no submit 4.0% (none), "done" at 0 in 4 of 50 (0 or 1); real: stuck 8.3% (0 to 4.2%), no submit 4.2% (none), "done" at 0 in 7 of 24 (none in 72) | 54.4, -9.8: inside ±19.8 |
+| T1-real, step 48 | 56.0, **-11.3** (-19.6 to -3.1): a loss | `d1-dev`: stuck 14.0%, no submit 8.0%, "done" at 0 in 14 of 50; real: stuck 16.7%, "done" at 0 in 4 of 24 | 58.0, -6.2: inside |
+| T1-real, step 96 | 53.8, **-13.5** (-21.7 to -5.2): a loss | `d1-dev`: stuck 12.0%, no submit 12.0%, "done" at 0 in 15 of 50; real: calls that fail 8.5% (2.1 to 3.4%), stuck 16.7%, no submit 16.7%, "done" at 0 in 3 of 24 | 56.8, -7.4: inside |
+
+   T1's gain on the seeded set and T1-real's loss there are real. On the real dev sheets no score gap is: the
+   harm shows there in how the episodes went, not in the mean. `d1-real`'s own read of step 48 (-10.1 on 100
+   tasks, one run a side, noise about ±6) stands.
+
+**Fixed 2026-12-01** (Robert: "Yes, fix both"; `src/roaddraft/eval/delta.py`, `tests/test_eval_delta.py`).
+
+- **The interval.** Where a side has two runs or more, `eval delta` makes the gap's interval from each task's
+  run-to-run spread (its docstring has the arithmetic) and leads with it; the board's interval is given beside
+  it. A side with one run is taken to be as noisy, task for task, as the other; `--noise-from` lends two files
+  with one run each the spread of other runs of the same tasks (the base's three). The report also prints each
+  of a side's runs read against its other runs, which is the same file against itself with no model at all.
+  In simulation a file read against itself is called different 2 to 6 times in 100 (5 is the aim), 7.8 in the
+  worst corner tried (24 tasks under the real mix, most tasks never varying).
+- **Gate A** has three answers a line (§4).
+- **The base against itself, read again**: ten readings (each run against the other two, the three against the
+  uncapped run, the three against themselves, on both sets), none fails. The gap is past -3 and inside the
+  noise in three (-3.4 on `d1-dev`; -12.3 and -4.7 under the mix), a type is 20 down and inside the noise in
+  six, a count is past its number and no rarer than chance in four.
+- **The trained files, read again**, one run against the base's three (every report in
+  `results/e3-lms/reads-2026-12-01/after/`):
+
+| | `d1-dev` | `d1-real-dev` under the mix | Gate A fails on |
+|---|---|---|---|
+| T1 (the v2 file) | +11.9 (+3.8 to +20.1) | -9.8 (-29.6 to +10.0) | `d1-dev`: calls that fail 17.5% (the base's runs 3.3 to 5.9%), 8 of 50 episodes stuck (the base 2 of 150; chance 1 in 3,516), "done" at 0 in 4 of 50 (1 of 150; 1 in 69). Real: "done" at 0 in 7 of 24 (none of 72; 1 in 34,438) |
+| T1-real, step 48 | -11.3 (-19.6 to -3.1) | -6.2 (-26.0 to +13.6) | `d1-dev`: the gap, 7 of 50 stuck, 4 of 50 without a submit, "done" at 0 in 14 of 50. Real: 4 of 24 stuck (1 in 76), "done" at 0 in 4 of 24 (1 in 313) |
+| T1-real, step 96 | -13.5 (-21.7 to -5.2) | -7.4 (-27.2 to +12.4) | `d1-dev`: the gap, stationing -29.4 beyond its noise, 6 of 50 stuck, 6 of 50 without a submit, "done" at 0 in 15 of 50. Real: calls that fail 8.5% (2.1 to 3.4%), 4 of 24 stuck, 4 of 24 without a submit, "done" at 0 in 3 of 24 |
+
+  Not settled for all three: the gap on the real dev sheets, and the types 20 down there (bearings -53 for T1
+  and step 48, construction callouts -34 to -49 for all three), which two tasks a type cannot settle.
+
+What it leaves:
+
+- The real dev read cannot carry a -3 floor or show a gain under about 12 points, three runs a side. It needs
+  the tasks of `d1-real-dev-b` and `d1-real-held` in the heavy types (both wait on `pin/training-1b`, not cut),
+  or it is read by its behaviour lines.
+- Tonight's strength files run once each: on `d1-dev` a gap beyond ±8.2 and the behaviour lines can be read; on
+  `d1-real-dev` only the behaviour lines.
 
 ### Stage 2. How much is the strength of the fit (about $3, needs a go)
 
@@ -224,6 +320,21 @@ than the noise, and then the base runs at it too. No published row is touched.
 llama.cpp built for the CPU, since it only converts and checks). They wait for Robert to import them on the PC;
 `results/e3-lms/chain-2026-11-30-stage2.sh` then runs each once on `d1-dev` and `d1-real-dev`. The decode check
 runs at the end of the Stage 1 chain (`models.json` `qwen3.5-9b-t1-v2-pp0`, `-pp0t06`).
+
+**The decode check, read 2026-12-01** (it ended at 05:55; one run each, against T1 as run before at presence
+penalty 1.5, the spread lent by the base's three runs with `--noise-from`):
+
+| T1 at | `d1-dev` | against T1 before | `d1-real-dev` under the mix | against T1 before | Gate A against the base's three |
+|---|---:|---|---:|---|---|
+| presence penalty 1.5 (as run before) | 79.2 | | 54.4 | | fails |
+| presence penalty 0 | 79.4 | +0.1 (-9.9 to +10.2) | 54.3 | -0.1 (-24.4 to +24.1) | fails: 6 of 50 stuck, "done" at 0 in 5 of 50; real: bearings -92.5, "done" at 0 in 7 of 24 |
+| presence penalty 0, temperature 0.6 | 80.5 | +1.3 (-8.8 to +11.3) | 62.2 | +7.8 (-16.4 to +32.1) | fails: 5 of 50 stuck, "done" at 0 in 5 of 50; real: 3 of 24 stuck, "done" at 0 in 3 of 24 |
+
+Neither setting moves the trained file by more than the noise where the plan reads it, and the gate fails at
+both, so the base is not run at them: the harm is not the decode settings'. One reading clears its noise, the
+24 real tasks taken alike at temperature 0.6 (+14.3, +1.2 to +27.3; 52.4 to 66.7), on a set where the base's
+own three runs span 54.5 to 67.9; under the mix it is +7.8 and inside. Not followed unless a later file is
+close on the real sheets.
 
 ### Stage 3. Rebuild the data (free, on the Mac; the bulk of the work)
 
