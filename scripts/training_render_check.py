@@ -32,6 +32,12 @@ PYTHON needs transformers, tokenizers, jinja2, gguf and numpy (Unsloth
 Studio's has them).  ``--server URL`` uses a llama-server already running;
 otherwise one is started on the stub with ``--llama-server`` (LM Studio's own
 binary by default) and stopped after.
+
+The exit status is 1 when a mode that has to match found an issue or checked
+no turn (``--must-match``, default ``off``: the prompt a trained checkpoint
+is served with; thinking on is known not to match and is reported only,
+``benchmarks/training/T1_SMOKE.md`` section 1), so a script that runs the
+check stops on it.
 """
 from __future__ import annotations
 
@@ -45,6 +51,7 @@ import time
 import urllib.request
 from collections import Counter
 from pathlib import Path
+from typing import Dict
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -273,6 +280,25 @@ def summarize(results: list) -> dict:
     return by
 
 
+def held_modes(must_match: str) -> tuple:
+    """The thinking modes ``--must-match`` holds to no issue."""
+    return {"both": ("off", "on"), "none": ()}.get(must_match, (must_match,))
+
+
+def unmatched(summary: dict, must_match: str = "off") -> Dict[str, object]:
+    """Why the check failed, by thinking mode: the issues of each mode that
+    has to match, or ``"nothing checked"`` for one that held no turn (or was
+    not run).  Empty when the check passed."""
+    out: Dict[str, object] = {}
+    for mode in held_modes(must_match):
+        s = summary.get(mode)
+        if not s or not s.get("turns"):
+            out[mode] = "nothing checked"
+        elif s.get("issues"):
+            out[mode] = dict(s["issues"])
+    return out
+
+
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     p.add_argument("folder", type=Path, help="results/training: the conversations and tools.json")
@@ -288,7 +314,13 @@ def main(argv=None) -> int:
     p.add_argument("--serve-template", help="serve with this template instead ('nothink': the base's with the "
                                             "think block always closed, training_render.nothink_template); the "
                                             "requests then carry no enable_thinking, as LM Studio sends them")
+    p.add_argument("--must-match", choices=("off", "on", "both", "none"), default="off",
+                   help="the thinking mode(s) that must show no issue for exit status 0 (default off: what a "
+                        "trained checkpoint is served with)")
     a = p.parse_args(argv)
+    ran = ("off", "on") if a.thinking == "both" else (a.thinking,)
+    if not set(held_modes(a.must_match)) <= set(ran):
+        p.error(f"--must-match {a.must_match} needs --thinking to run that mode (it runs {', '.join(ran)})")
     out_dir = a.out or a.folder / "render-check"
     out_dir.mkdir(parents=True, exist_ok=True)
 
@@ -331,13 +363,18 @@ def main(argv=None) -> int:
                       f"issues {r['issues'] or 'none'}", flush=True)
         doc = {"info": info, "summary": summarize(results), "results": results,
                "seconds": round(time.time() - started, 1)}
+        failed = unmatched(doc["summary"], a.must_match)
+        doc["must_match"] = a.must_match
+        doc["failed"] = failed
         (out_dir / "render-check.json").write_text(json.dumps(doc, indent=1, default=list) + "\n")
         print(json.dumps(doc["summary"], indent=1))
         print(f"wrote {out_dir / 'render-check.json'}")
     finally:
         if proc is not None:
             proc.terminate()
-    return 0
+    for mode, why in failed.items():
+        print(f"RENDER CHECK FAILED, thinking {mode}: {why}", file=sys.stderr)
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":

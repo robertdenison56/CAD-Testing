@@ -26,6 +26,22 @@ def test_sizes_and_seeds():
     assert not {t["task_id"] for t in dev} & {t["task_id"] for t in test}
 
 
+def test_second_dev_sets_are_new_tasks_in_the_first_ones_mix():
+    """``d1-dev-b``: d1-test's dials on seeds 3000-3099; ``d1-real-dev-b``: the rest of
+    d1-real-dev's sheets.  Neither shares a task with any other set."""
+    b = tasksets.load("d1-dev-b")["tasks"]
+    assert [t["seed"] for t in b] == list(range(3000, 3100))
+    assert Counter(t["task_type"] for t in b) == Counter(t["task_type"] for t in tasksets.load("d1-test")["tasks"])
+    rb, dev = tasksets.load("d1-real-dev-b")["tasks"], tasksets.load("d1-real-dev")["tasks"]
+    sheets = {t["sheet_id"] for t in dev}
+    assert {t["sheet_id"] for t in rb} <= sheets
+    assert len(rb) + len(dev) == sum(t["sheet_id"] in sheets for t in tasksets.load_catalog()["tasks"])
+    for name, rows in (("d1-dev-b", b), ("d1-real-dev-b", rb)):
+        others = {t["task_id"] for n in tasksets.NAMES if n != name for t in tasksets.load(n)["tasks"]}
+        assert not others & {t["task_id"] for t in rows}, name
+    assert tasksets.is_real("d1-real-dev-b") and not tasksets.is_real("d1-dev-b")
+
+
 def test_d1_test_is_balanced_over_curves_and_equations_and_mixes_the_rest():
     test = tasksets.load("d1-test")["tasks"]
     curves = Counter(t["curves"] for t in test)

@@ -399,12 +399,16 @@ def cmd_standards(args) -> int:
 
 def cmd_delta(args) -> int:
     from roaddraft.eval import delta as deltas
+    run_dirs, base_dirs = [args.run_dir] + args.run_also, [args.base_dir] + args.base_also
     try:
-        d = deltas.delta(deltas.load_summary(args.run_dir), deltas.load_summary(args.base_dir),
-                         row=args.row, base_row=args.base_row)
+        run = deltas.merge([deltas.load_summary(r) for r in run_dirs], args.row)
+        base = deltas.merge([deltas.load_summary(r) for r in base_dirs], args.base_row)
+        d = deltas.delta(run, base, row=None if len(run_dirs) > 1 else args.row,
+                         base_row=None if len(base_dirs) > 1 else args.base_row, mix=args.mix)
     except (FileNotFoundError, ValueError) as exc:
         print(f"delta: {exc}", file=sys.stderr)
         return 1
+    deltas.with_behaviour(d, run_dirs, base_dirs)   # from the episode files, where the folders have them
     text = deltas.render(d)
     print(text)
     if args.out:
@@ -569,8 +573,16 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                                       "task type, and whether the two are like for like")
     p.add_argument("run_dir", help="the run (a checkpoint, T0): a run folder or a published one")
     p.add_argument("base_dir", help="the run it is read against (the base on the same pin)")
+    p.add_argument("--run-also", action="append", default=[], metavar="DIR",
+                   help="another run of the same file (a second run, or the same file on d1-dev-b): a task's "
+                        "score is its mean over the runs; may be given again")
+    p.add_argument("--base-also", action="append", default=[], metavar="DIR", help="the same for the base")
     p.add_argument("--row", help="the run's row, by a part of its label, when it has several")
     p.add_argument("--base-row", help="the base's row, by a part of its label, when it has several")
+    p.add_argument("--mix", default="auto", metavar="SET",
+                   help="also give the gap with each task type weighed as SET holds it (default: the held-out "
+                        "set a validation set stands in for, d1-test for d1-dev and d1-real for d1-real-dev; "
+                        "'none' for no second reading)")
     p.add_argument("--out", help="write the markdown here, and the same name with .json beside it")
     p.set_defaults(func=cmd_delta)
 

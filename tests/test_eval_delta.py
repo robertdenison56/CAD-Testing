@@ -77,3 +77,55 @@ def test_the_command_reads_published_and_reported_folders_and_writes_both_files(
     assert json.loads(out.with_suffix(".json").read_text())["all"]["gap"] == 25.0
     assert main(["delta", str(tmp_path / "none"), str(tmp_path / "base")]) == 1
     assert "no summary.json" in capsys.readouterr().err
+
+
+def test_several_runs_a_side_pool_by_task_and_name_what_they_do_not_share():
+    r1 = _summary("ckpt-r1", {"T1": 100.0, "T2": 80.0}, key={"model": "ckpt"})
+    r2 = _summary("ckpt-r2", {"T1": 50.0, "T2": 80.0, "T3": 30.0}, key={"model": "ckpt"}, taskset="d1-dev-b")
+    m = deltas.merge([r1, r2])
+    row = m["rows"][0]
+    assert row["task_means"] == {"T1": 75.0, "T2": 80.0, "T3": 30.0} and row["n_tasks"] == 3
+    assert m["runs"] == 2 and m["taskset"] == "d1-test+d1-dev-b" and m["within"] == []
+    assert deltas.merge([r1]) is r1
+    odd = _summary("ckpt-r3", {"T1": 0.0}, key={"model": "other", "thinking": "off"})
+    said = " | ".join(deltas.merge([r1, odd])["within"])
+    assert "model: other against ckpt" in said and "thinking: off against None" in said
+    assert deltas._mix_of("d1-real-dev+d1-real-dev-b") == "d1-real" and deltas._mix_of("d1-dev+d1-real-dev") is None
+    d = deltas.delta(deltas.merge([r1, odd]), BASE)
+    assert any(x.startswith("within the run's runs") for x in d["not_like_for_like"]) and d["run"]["runs"] == 2
+
+
+def _turn(*calls):
+    return {"assistant": {"tool_calls": [{"name": n, "params": p} for n, p, _ in calls]},
+            "results": [r for _, _, r in calls]}
+
+
+def test_the_episode_counts_find_a_repeated_call_the_drawing_s_own_deletions_and_the_claim():
+    ok, bad = {"ok": True}, {"ok": False, "error": {"type": "x", "message": "no entity 'LN-9'"}}
+    turns = [_turn(("find_entities", {"layer": "C"}, {"ok": True, "entities": [{"id": "LN-1"}, {"id": "BASE:LN-2"}]})),
+             _turn(("draw_line", {"start": [0, 0]}, ok), ("find_entities", {}, {"ok": True, "entities": [{"id": "LN-7"}]})),
+             _turn(("delete_entities", {"ids": ["LN-1", "LN-7"]}, ok)),
+             _turn(("place_callout", {"target": "LN-9"}, bad), ("place_callout", {"target": "LN-9"}, bad),
+                   ("place_callout", {"target": "LN-9"}, bad), ("submit", {"note": "Done: added 3 notes"}, ok))]
+    c = deltas._episode_counts(turns)
+    assert c == {"identical": 3, "deleted": 2, "own": 1, "note": "Done: added 3 notes"}   # LN-7 was read after a change
+    assert deltas.CLAIMS_DONE.match("**Completed** the sheet") and not deltas.CLAIMS_DONE.match("Not done: no anchor")
+
+
+def test_gate_a_reads_each_line_and_says_what_it_cannot_tell():
+    d = deltas.delta(RUN, BASE)
+    side = {"episodes": 100, "failed_share": 0.05, "stuck_episodes": 1, "not_submitted": 0, "own_deleted": 0,
+            "own_deleted_episodes": 0, "done_at_zero": 0}
+    d["behaviour"] = {"run": dict(side), "base": dict(side)}
+    assert all(x["passed"] for x in deltas.gate_a(d))
+    d["behaviour"]["run"].update(failed_share=0.11, stuck_episodes=4, own_deleted=2, own_deleted_episodes=1)
+    failed = {x["line"] for x in deltas.gate_a(d) if x["passed"] is False}
+    assert failed == {"calls that fail", "episodes with one failure 3 times running", "the drawing's own entities deleted"}
+    d["behaviour"] = None
+    lines = deltas.gate_a(d)
+    assert lines[0]["passed"] is True and {x["passed"] for x in lines[2:]} == {None}
+    worse = deltas.delta(_summary("w", {"T1": 0.0, "T2": 70.0, "T3": 0.0, "T4": 80.0}, key={"model": "w"}), BASE)
+    gate = {x["line"]: x for x in deltas.gate_a(worse)}
+    assert gate["the paired gap"]["passed"] is False                                # -15
+    assert gate["no task type loses 20 points with every task worse"]["passed"] is False   # letter: 50 to 0, 100 to 70
+    assert "Gate A **fails**" in deltas.render(dict(worse, gate_a=deltas.gate_a(worse)))

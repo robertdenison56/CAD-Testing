@@ -1,0 +1,376 @@
+# Training: what went wrong, and the plan to fix it
+
+Written 2026-11-29 (Robert: "Develop a comprehensive plan to address issues with training"). It rests on
+the two trained runs so far, T1 (`T1.md`) and T1-real (`T1_REAL.md`), on a read of their episodes made
+today, and on `RoadDraft_Training_Plan.md`. **Nothing here is a go for a paid run.** Account read today:
+$163.07, no pods. Nothing is running on the PC.
+
+## 1. The short version
+
+Both trained checkpoints learned a script, not the job. Where a task looks like the training
+conversations the score goes up (T1: +15.1 on the seeded dev set). Where it does not, the model plays the
+script anyway: it names ids the drawing does not hold, makes the same failing call again (up to 118 times
+running), deletes linework the drawing came with, and submits "Done". The base model does none of that.
+So every trained file has more tasks at 100 **and** more tasks at 0 than the base, and on the test set
+that counts for real sheets (`d1-real`) T1-real is 10.1 below the base.
+
+The cause sits in three places:
+
+1. **The data.** A handful of scripts, alike word for word, with nothing where the test set is heaviest.
+2. **The fit.** A recipe that has the scripts by heart within 250 to 400 conversations.
+3. **The measuring.** A loss that says nothing, and dev sets too small to tell a 5-point change.
+
+The plan, in order of cost: put the record and the checks right (free); make the dev sets able to see
+5 points (free, PC nights); test how much is the strength of the fit on the adapters already on disk
+(about $3); rebuild the data (free, the bulk of the work); three small runs to choose a recipe (about
+$30); one main run (about $42); the test sets opened once, for a checkpoint that passed. About $75 of the
+$163. The 10,000-conversation run of the present data is dropped.
+
+## 2. Where training stands
+
+Every row: vague, single, thinking off, `pin/training-1`, the PC, Q4_K_M, repeat penalty 1.0, one run.
+Gaps are paired by task against the base (`eval delta`); "under the test's mix" weighs each task type as
+`d1-real` holds it. Nothing is published.
+
+| | trained on | `d1-dev` (50) | `d1-real-dev` (24) | the same, under the test's mix | `d1-real` (100) |
+|---|---|---:|---:|---:|---:|
+| base | | 64.2 | 58.0 | 64.9 | 63.4 |
+| T1 | 3,064 seeded conversations | 79.2, **+15.1** separated | 52.4, -5.7 not separated | 54.4, -10.5 not separated | not run |
+| T1-real, step 48 | the real set alone (602 conversations), 0.63 epoch | 56.0, **-8.2** separated | 63.3, +5.3 not separated | 58.0, -6.9 not separated | 53.2, **-10.1** separated |
+| T1-real, step 96 | the same, 1.26 epochs | 53.8, **-10.3** separated | 61.3, +3.2 not separated | 56.8, **-8.1** separated | not run |
+
+On `pilot-dev` nothing passes for the base or T1 (0 of 18); T1's rubric mean is 36.1 against 54.8. T0, the
+convention sheet with no training, was +2.7 on `d1-test` and +5.2 on `d1-real`, neither separated.
+
+What the scores hide. Counted from the episode files (the first seven rows are `eval delta`'s own table;
+the last three were counted by hand today, see §10):
+
+| | `d1-real`: base | step 48 | `d1-dev`: base | T1 | step 48 | step 96 |
+|---|---:|---:|---:|---:|---:|---:|
+| tasks at 100 | 27 | 33 | 13 | 27 | 17 | 12 |
+| tasks at 0 | 16 | 34 | 8 | 6 | 15 | 16 |
+| calls that failed | 3.7% | 22.7% | 5.1% | 17.5% | 8.8% | 8.8% |
+| a tool failing the same way again | 4 | 483 | 3 | 127 | 38 | 72 |
+| episodes with one failure 3 times running | 1 | 25 | 1 | 8 | 7 | 6 |
+| episodes over 40 steps | 0 | 14 | 1 | 6 | 6 | 12 |
+| ended without a submit | 0 | 14 | 1 | 2 | 4 | 6 |
+| longest run of one identical call | 2 | 109 | 3 | 2 | 3 | 118 |
+| submitted at 0 with a note that starts "Done" | 0 of 15 | 20 of 21 | 0 of 7 | 4 of 4 | 14 of 14 | 15 of 15 |
+| entities deleted | 2 | 2,087 | 25 | 12 | 108 | 98 |
+
+## 3. The issues
+
+**1. A gain holds only where the test looks like the training; elsewhere the model is worse than untrained.**
+T1 (seeded data) gains on seeded tasks and takes seven `d1-real-dev` tasks to 0 (`T1.md` §11). T1-real
+(real data) gains on the real types it holds and loses the rest:
+
+- on `d1-real`: construction callouts 40.7 to 1.2 (25 tasks, no training task). That one type is 9.9 of
+  the 10.1 points lost; the other 75 tasks come out level, but not still: bearings 79.0 to 34.0 against
+  curve callouts 32.9 to 75.6;
+- on `d1-dev`: the types the real set has no task of fall: pavement 67.7 to 17.9, pavement widths 36.1 to
+  0, annotate-base 54.9 to 0, create-alignment and pavement edges 66.7 to 33.3.
+
+Having the type in training is not enough either: bearings had 20 training tasks and fell on real sheets
+of other projects; T1 had pavement in its data and fell on it (67.7 to 35.9).
+
+**2. Off its script the trained model stops reading and stops stopping.** New since training, absent in
+the base (table above):
+
+- its first turn is the trained opening, word for word, in every episode but two;
+- it names ids nothing gave it (`BASE:LN-269439999999999`) and does not ask for the real ones;
+- it makes the failing call again. The base, given an error, changes the call: on one
+  construction-callout task the base fails `place_callout` three times, drops one argument and adds
+  another as the errors say, and scores 100. Step 48 sends one identical call 109 times;
+- its text is the training text's phrases put together without sense ("The list runs on; nothing sets
+  its line up, only the current layer");
+- it drifts to another job (stations a line on a bearings task, places a curve table), and deletes:
+  2,087 entities on `d1-real` against the base's 2, at least 55 of them the drawing's own;
+- it ends "Done: added 12 construction notes" with nothing placed. A zero-score submit says "Done" in
+  67 of 68 cases across the seven trained runs, in none of the base's 23.
+
+**3. The data is a handful of scripts.** Of 67,146 assistant turns in the 6,151 vague references, 4,967
+are distinct once names and numbers are masked (7.4%). The first turn is the same sentence in 4,952
+conversations and the closing note starts "Done" in the same 4,952. The real set is 91 distinct turns in
+1,575. A task appears up to four times (two levels, each with a faulted copy): T1-real's set is 646
+conversations of 172 tasks on 21 sheets.
+
+**4. The fit is too hard for that data, and more of it is worse.** LoRA rank 32 on all ten projection
+types of every layer (a 306 MB adapter), learning rate 1e-4, no dropout, no weight decay. T1-real's
+validation loss went 0.77 to 0.014 in 256 conversations; its set trains 1.27M tokens. Step 96 against
+step 48: `d1-dev` 53.8 against 56.0, episodes over 40 steps 12 against 6 (8 against 3 on `d1-real-dev`).
+
+**5. Holes where the test is heaviest.**
+
+- Construction callouts are 25 of `d1-real`'s 100 tasks and 14.8 of the 36.6 points the base loses
+  there. No conversation demonstrates one (`place_callout` is in `train-qa` only, with a raw point).
+- The real set: two projects, one scale (50), two line names (A, B), one border with two title fields.
+  On the dev sheets the checkpoint filled those two fields and left out the ones their borders need.
+- `d1-train-bulk` (598 tasks on seeded sheets built like real ones, 142.6M tokens) has never been
+  trained on, and covers 3 of the 12 real types.
+- No run has mixed seeded, bulk and real conversations. Each run so far trained on one kind and lost
+  the other.
+- Recovery is shown one way only: a broken call, then the script's right call. Nothing shows a query
+  after an error, a call changed twice, or a note that says what was not done.
+
+**6. The measuring cannot steer.**
+
+- The validation loss holds out tasks whose script and sheet are both in training. It read 0.002.
+- The dev sets: 3 or 4 tasks a type on `d1-dev`, 2 a type on three sheets of one agency on
+  `d1-real-dev`. One run each. Two runs of the same weights differ by SD 23 points a task: a gap inside
+  ±6.4 at 50 tasks, ±9.2 at 24, is run-to-run noise.
+- `d1-real-dev` weighs the twelve types equally; `d1-real` is a quarter construction callouts. T1-real's
+  +5.3 on the dev set was -6.9 under the test's mix and -10.1 on the test.
+- A mean hides the behaviour: more 100s and more 0s average to "level".
+- `d1-real` has been opened once for a checkpoint that had passed nothing.
+
+**7. The pipeline has failed quietly three times.** T1's first file was the base (adapter keys did not
+match); imported files ran at repeat penalty 1.1 (14.9 points on `d1-dev`); the T1-real files have
+carried a 10,000-token turn cap since part-way through step 96's `d1-dev` run, and the base and T1 rows
+have none. The first two are fixed in code that is not committed (10 modified files and 3 new, beside
+the Word file). The `d1-dev` and `d1-real` reads of Nov 28-29 are in no run sheet.
+
+**8. One recipe, one decode setting, never varied.** Every assistant token is a target, and 30 to 70% of
+the assistant text, by characters, is narration. The requests carry the base's card settings
+(temperature 1.0, presence penalty 1.5). They were never checked on a trained file, though a repeat
+penalty of 1.1 against 1.0 moved the same weights 14.9 points.
+
+**9. The money plan is void.** It was "a 10,000-conversation run if T1 beats the base". T1 did not beat
+the base across the board, and a larger draw of the same conversations repeats issues 3 to 5 for about
+$107.
+
+## 4. What "fixed" means: two gates
+
+Read on the dev sets only, three runs a side, with `eval delta`.
+
+**Gate A, no harm.** A checkpoint that fails it goes no further.
+
+| | passes when |
+|---|---|
+| each dev set (`d1-dev`, `d1-real-dev` under the test's mix) | the paired gap is not below -3 |
+| any one task type | does not lose 20 points or more with every task worse |
+| calls that fail | within 5 points of the base's share |
+| episodes with one failure 3 times running, and episodes without a submit | each within 2 in 100 of the base's |
+| the drawing's own entities deleted | none |
+| a submit at 0 that claims the work done | no more often than the base's |
+
+**Gate B, a gain worth a row.** The gap is separated from zero on `d1-dev` and on `d1-real-dev` under
+the test's mix. Then, and only then, the test sets, once: `d1-test` and `d1-real`, then the hard sets,
+the text pilots, and the probes as a guard.
+
+The numbers are my proposal (decision 2).
+
+## 5. The plan
+
+### Stage 0. The record and the checks (free, one session)
+
+1. Write the Nov 28-29 reads into `T1_REAL.md` (the two tables of §2).
+2. Commit the uncommitted training work: the merge guard, the repeat-penalty default, `eval delta`'s
+   behaviour table, the run sheets. Not the Word file.
+3. One protocol for both sides of a comparison: the turn cap goes on the base too, under an entry of its
+   own in `models.json` (the published entry is not touched).
+4. `eval delta` reads several runs a side, and prints Gate A: pass or fail, line by line. The three
+   counts made by hand today (the identical call, the drawing's own entities deleted, "Done" at 0) go in.
+
+### Stage 1. A dev read that can see 5 points (free, about two PC nights)
+
+1. The base three times on `d1-dev` and `d1-real-dev`, with the cap: the standing baseline, and the
+   noise measured on real sheets (today's figure is from `d1-dev`).
+2. `d1-real-dev-b`: the 9 catalogue tasks on the three dev sheets that are in no set (33 with the 24).
+   No more exist: the dev sheets hold 3 construction-callout tasks in all, so that type is read by
+   repeating runs.
+3. `d1-dev-b`: 100 new seeded tasks in `d1-test`'s mix, on seeds no set uses.
+4. Four of the 21 real training sheets, one stretch of each project, come out of training and become
+   `d1-real-held` (about 30 tasks). It answers what the loss could not: does a new sheet of a seen
+   project work. The validation loss is split by sheet from here on.
+
+With these: 150 seeded tasks at three runs a side reads to ±2.1, 33 real tasks at three runs to ±4.5.
+
+**Done 2026-11-30.** The capped base is `models.json` `qwen3.5-9b-cap` (the board entry untouched); its three
+runs on `d1-dev` and `d1-real-dev` (suffixes `pin1`, `pin1-r2`, `pin1-r3`) went to the PC that evening, followed
+by Stage 2's decode check, in `results/e3-lms/chain-2026-11-30-stage1.sh`. `d1-dev-b` (seeds 3000-3099, `d1-test`'s
+rule `_entry(3000 + i, i)`) and `d1-real-dev-b` (9 tasks) are written and checked (`eval.taskset.DEV_B_NAMES`). The
+pin cannot run them as it stands: it reads sets from its own folder and knows a real set by name. They need a
+second tag, `pin/training-1b`: the pin plus the two manifests and the two names, no task, prompt, tool or verifier
+change. Robert, 2026-11-30: commit only, so the tag is not cut and nothing runs these two sets until he says so. The held-out sheets are one whole stretch of each project, so no training sheet shows the road they show:
+Route 70 SC-1 (PPM-128, stations 199+50 to 209+50, the only sheet of it, 11 tasks) and Route 121 TH-1, TH-3, TH-5
+(PPM-145, 147, 149, the three stages of 93+40 to 108+50, 33 tasks): 44 tasks, a quarter of `d1-train-real`.
+The pin cannot build tasks on the rebuilt training sheets, so `d1-real-held` is made, and those sheets kept out
+of a draw, with Stage 3's draw (item 7). `eval delta` takes `--run-also` and `--base-also` and prints Gate A.
+
+### Stage 2. How much is the strength of the fit (about $3, needs a go)
+
+No training. One A40 session ($0.59/h, about 3 hours) merges adapters already on disk at part strength
+and sends home four files for the PC:
+
+| file | what it is | what it answers |
+|---|---|---|
+| T1 at half strength | the seeded adapter, its change to the weights halved | does the seeded gain outlast the harm |
+| T1 at a quarter | | the same, further down |
+| T1-real step 48 at half | | the same for the real adapter |
+| T1 at half plus T1-real step 48 at half | both adapters in one file | do the seeded and the real gains add, or fight |
+
+Needs `--scale` and a second `--adapter` in `scripts/training_merge_quantize.py`, checked on the tiny
+model first (strength 0 must give the base's logits, strength 1 today's merge).
+
+- If a part-strength file passes Gate A and keeps a separated gain: strength is a lever. Stage 4's gentle
+  arm becomes the control, and every later checkpoint gets the same sweep (minutes on a pod).
+- If the harm and the gain fall together: the data carries the plan.
+
+Beside it, free on the PC: the trained T1 file and the base on the dev sets at presence penalty 0, and
+at presence penalty 0 with temperature 0.6. A setting counts only if it moves the trained file by more
+than the noise, and then the base runs at it too. No published row is touched.
+
+**Done 2026-11-30** (`STRENGTH.md`): the four files merged, checked and home for **$0.57** (an A40 for an hour;
+llama.cpp built for the CPU, since it only converts and checks). They wait for Robert to import them on the PC;
+`results/e3-lms/chain-2026-11-30-stage2.sh` then runs each once on `d1-dev` and `d1-real-dev`. The decode check
+runs at the end of the Stage 1 chain (`models.json` `qwen3.5-9b-t1-v2-pp0`, `-pp0t06`).
+
+### Stage 3. Rebuild the data (free, on the Mac; the bulk of the work)
+
+In the order I would build it. No tool definition changes, so the pin stands.
+
+1. **Construction callouts.** (Found 2026-11-30: the 21 training sheets' configs say `text_mode: strokes`, their
+   lettering drawn as outlines, so the digitizer, which finds a callout from a text run and its thin leader,
+   finds none; each note's words and leader tip are read off the sheet by eye. The largest piece of this stage.)
+   A notes phase in the reference drafter (`place_callout` by station and
+   offset or by entity, the text set clear, read back). A training-only type on bulk sheets. On the 21
+   real training sheets the notes are strokes: each sheet's notes are read off the published sheet into
+   its config, as the station hints were, which frees the 21 construction-callout tasks and the 22 whole
+   jobs those sheets could not carry.
+2. **The other eight real types on bulk sheets.** Today the bulk sheets carry stationing, bearings and
+   curve callouts. Add the title block (on the FDOT border as well as Caltrans and Federal Lands,
+   filling what the brief gives under the border's own names), the curve table, alignment data, the
+   annotated sheet, sheet set-up, the plan sheet, attach-reference and draw-alignment. Both scales,
+   twisted and not, lines named as each agency's CADD manual names them.
+3. **Break the script**, then record every set again (about an hour of Mac time to record, a few hours
+   more for the faulted copies and the conversion):
+   - no fixed first turn, and the independent reads in an order that varies;
+   - the closing note built from the journal, with no fixed first word;
+   - two or three wordings a step, and a second copy of every conversation with the narration cut to the
+     worked sums (Stage 4 says which trains better);
+   - one copy of a task in a draw (a level drawn at random, a faulted copy for a third at most).
+4. **The model's own good work.** The base on about 1,000 training tasks over PC nights (600 seeded on
+   T2's round seeds, the real set, 300 bulk), kept at 100 by T2's keep rule. The base scores 100 on 26%
+   of `d1-dev`, so about 250 to 300 conversations, mostly the easy types: the ones a checkpoint must not
+   lose, in the model's own words, with its own way of recovering. `conversations rollouts` takes only a
+   T2 round today.
+5. **Recovery from its own mistakes.** T1 on about 300 training tasks on the PC; each failure that
+   repeats becomes a fault kind: the broken call (weight 0), the engine's error, the query the error's
+   hint names, then the corrected call. Never one call twice. Seen on the dev runs so far: a line's or a
+   layer's name where an id is wanted, a referenced line named as the document's own, a sum handed over
+   as a station (`'12+50 - 30'`), a string quoted twice.
+   *Begun 2026-11-30:* the opening turn is one of twelve wordings, its two reads in either order, chosen from a
+   hash of the request (`grounded.OPENINGS`, `_voice`), and the closing note starts with the first thing done
+   ("Stationed …", "Filled …"), never "Done" (`grounded.closing_note`). Sixteen `d1-train` tasks recorded with
+   it all scored 100. The wordings a step and the narration-cut copy are still to do.
+6. **Endings that say what happened** (after the others, and only if Gate A's last row still fails):
+   failed rollouts on training tasks, cut before the submit, closed with a note built from the journal;
+   only that turn is trained.
+7. **A mix the trainer is held to** (`--mix`): shares by source and type, every eval type present, real
+   and bulk sheets at least half.
+
+Done when, all free:
+
+| check | target |
+|---|---|
+| every eval task type (16 seeded, 12 real) | at least 100 training tasks, on at least 50 different sheets |
+| the reference drafter run on `d1-real-dev` and `-b` as a diagnostic | 30 of 33 at 100 (it finished 4 of 24 on Nov 25); what it cannot do, no conversation shows |
+| distinct assistant turns, names and numbers masked | 25% or more (7.4% today) |
+| the commonest first turn | under 10% of conversations (80% today) |
+| no conversation of a held-out sheet in training | a failing test |
+
+### Stage 4. Choose the recipe (about $30, needs a go)
+
+One pod session, three adapters on the same draw of about 800 conversations of the new mix (about 41M
+tokens and $8.60 an arm at T1's measured rate, $0.21 a million tokens), one thing changed in each:
+
+| arm | recipe | data |
+|---|---|---|
+| A, control | T1's: rank 32, learning rate 1e-4 | the new mix, narration as recorded |
+| B, gentle | rank 8, learning rate 3e-5, dropout 0.05 | the same |
+| C, lean | A's | the same conversations, narration cut to the sums |
+
+Each arm keeps its half-epoch adapter. The PC reads the three end files once on `d1-dev` and
+`d1-real-dev`, then the best two at three runs with the `-b` sets. The arm that passes Gate A with the
+larger gain is the recipe. If Stage 2 has already answered B, B is dropped and the session costs $20.
+
+### Stage 5. The main run (about $42, needs a go)
+
+About 3,000 conversations of the winning mix and recipe (about 150M tokens, T1's size), an adapter kept
+every quarter epoch, the strength sweep on the last two. The PC reads them through both gates. A
+checkpoint that passes B goes to the test sets, once.
+
+### Stage 6. After
+
+- **Passed:** the row is Robert's to publish. Then T2 as planned (`T2.md`): the passing checkpoint's own
+  passes on fresh seeds, weighted to the types it still fails. About $40, a go of its own.
+- **No arm passes Gate A in Stage 4:** no main run. One last cheap arm is open (attention projections
+  only, rank 4, about $9). Past that, imitation of the reference drafter is not making this model
+  better, and that is a result for the paper, not a reason to spend the rest.
+
+## 6. Money
+
+| | cost | balance after |
+|---|---:|---:|
+| today | | $163.07 |
+| Stage 2, the strength sweep | ~$3 | $160 |
+| Stage 4, three small runs | ~$30 | $130 |
+| Stage 5, the main run | ~$42 | $88 |
+| Stage 6, one T2 round (optional) | ~$40 | $48 |
+
+Stages 0, 1 and 3 are free. Spent on training so far: about $47.60 (smoke $1.60, T1 $34.51, the re-merge
+$0.74, T1-real $10.74). Each paid stage needs its own go.
+
+## 7. Order of work
+
+| step | where | waits on |
+|---|---|---|
+| Stage 0 | Mac, one session | nothing |
+| Stage 1 | Mac half a session, PC two nights | Stage 0 |
+| Stage 2 | pod 3 hours, PC two or three nights | a go; Robert copies four files to the PC |
+| Stage 3 | Mac, five or six sessions; PC nights for items 4 and 5 | nothing: runs beside 1 and 2 |
+| Stage 4 | pod about 14 hours, PC two nights | Stage 3's checks, a go |
+| Stage 5 | pod about 17 hours, PC nights; the test package is about three PC days | an arm through Gate A, a go |
+
+## 8. Decisions for Robert
+
+1. **Drop the 10,000-conversation run of the present data.** My recommendation: yes.
+2. **The gates of §4.** Take the numbers, or change them.
+3. **Stage 2's merge session, about $3.** It is the cheapest thing that can change the plan.
+4. **Read the 21 training sheets' construction notes into their configs** (Stage 3, item 1). It makes
+   real construction-callout tasks; without it that type trains on bulk sheets only.
+5. **Four real training sheets held out as a dev set** (Stage 1, item 4): 19% of the real set leaves
+   training for the one check that a new real sheet works.
+6. **Decode settings tried on the dev sets** (Stage 2). Published rows stay as they are.
+7. **The test sets stay shut** until a checkpoint passes both gates, and are never read to design data.
+
+## 9. What stays as decided, and the risks
+
+Stays: the pin and the PC rig, thinking off, k = 1 on published rows, no frontier teacher data, no eval
+sheet in training, no altered sheets, no agency with another drafting standard, nothing that moves a
+published score.
+
+| risk | guard |
+|---|---|
+| The mix fixes coverage and the model is still brittle on a sheet unlike any it trained on | `d1-real-held` and the three-run dev read see it before money is spent on the main run; Stage 6's stop rule |
+| Part-strength adapters lose the gain with the harm | it costs $3 to know, and the plan does not depend on it |
+| The dev sheets are one agency; `d1-real` is four | the bulk sheets carry every border the engine has (Caltrans, FDOT, Federal Lands, the standard one) and each agency's naming; the test read is once, at the end |
+| The base's own passes teach a sloppy habit that happens to score 100 | T2's keep rule, the twist and stale checks, and a share capped by the mix |
+| Fault kinds written from a checkpoint's mistakes teach it to expect errors | broken turns stay at weight 0, at most a third of a draw is faulted, Gate A counts failed calls |
+| Many checkpoint files for Robert to copy by hand | at most four a stage, and the pod sends one tar |
+| A pod is lost mid-run | adapters every quarter epoch, sent home as they are written |
+
+## 10. How today's numbers were counted
+
+- Scores and the first seven behaviour rows: `python -m roaddraft.eval delta RUN BASE` on the run
+  folders under `results/e3-lms` (`e3-<set>-qwen3.5-9b[-t1-v2-rp1|-t1real-s48|-t1real-s96]-q4km-lms-single-vague-nothink-pin1`).
+- The identical call, the "Done" notes, the deletions, the failed calls by message, the distinct turns of
+  the training data and the noise figure: scratch scripts over the same episode files and over
+  `results/training/*-vague.jsonl`, not in the repo. A deletion counts as "the drawing's own" when the id
+  was in a read made before the episode's first change, so 55 is a floor. A task at 0 that ended on a
+  budget or an error has no submit, so the "Done" row counts fewer episodes than the row of tasks at 0.
+  Stage 0, item 4 puts these counts into `eval delta`.
+- The noise: the hub base and the same weights through our conversion at repeat penalty 1.0, `d1-dev`,
+  50 tasks, means 64.2 and 65.1, SD of the paired difference 23.0.
+- `d1-real` is used here only in sum, to show the harm. The fault kinds of Stage 3 name failures seen on
+  the dev runs.

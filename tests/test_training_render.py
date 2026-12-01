@@ -216,6 +216,17 @@ def test_a_conversation_without_a_seed_is_keyed_by_its_id_before_the_level():
     assert lora.task_key({"id": "x.vague", "header": {"seed": 0}}) == "seed:0"
 
 
+def test_real_sheet_tasks_all_carry_seed_0_and_are_keyed_by_their_ids():
+    lora = _script("training_lora")
+    real = lambda i, tail: {"id": f"D1-000000-{i:012x}.{tail}", "_file": "d1-train-real-vague.jsonl",  # noqa: E731
+                            "header": {"seed": 0, "generator_version": "real-v1"}}
+    assert lora.task_key(real(7, "vague")) == lora.task_key(real(7, "explicit.faults")) == "D1-000000-000000000007"
+    convs = [real(i, tail) for i in range(400) for tail in ("vague", "vague.faults")]
+    train, val = lora.split_validation(convs, 0.1, 24, seed=3407)
+    held = {lora.task_key(c) for c in convs} - {lora.task_key(c) for c in train}
+    assert 20 <= len(held) <= 60 and len(train) == len(convs) - 2 * len(held)
+
+
 def test_an_epochs_order_depends_only_on_the_seed_and_the_epoch():
     import argparse
     lora = _script("training_lora")

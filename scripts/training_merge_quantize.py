@@ -36,6 +36,7 @@ import sys
 import time
 import urllib.request
 from pathlib import Path
+from typing import Dict, Iterable, List, Tuple
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -57,6 +58,32 @@ def sh(cmd, log):
     return round(time.time() - t0, 1)
 
 
+def live_name(key: str) -> str:
+    """A saved adapter key as the live model names it (PEFT adds the adapter's name)."""
+    for part in ("lora_A", "lora_B"):
+        key = key.replace(f".{part}.weight", f".{part}.default.weight")
+    return key
+
+
+def fit_keys(saved: Iterable[str], want: Iterable[str]) -> Tuple[Dict[str, str], int, List[str]]:
+    """How an adapter's saved keys fit a model's LoRA tensors (``want``: their
+    names in the model's state dict): the key each saved key is loaded
+    under, how many were renamed, and the saved keys that name no module.
+
+    Keys that fit as they are stay as they are.  Keys that fit only without
+    the ``language_model`` wrapper (an adapter trained on the
+    ConditionalGeneration class, put on the CausalLM class) are renamed, all
+    or none.  Anything else is left as saved and listed as lost: the caller
+    stops, since PEFT would load nothing for it and say so only in a
+    warning."""
+    saved, want = list(saved), set(want)
+    if not {live_name(k) for k in saved} <= want:
+        bare = {k: k.replace(".language_model.", ".") for k in saved}
+        if {live_name(v) for v in bare.values()} <= want:
+            return bare, sum(k != v for k, v in bare.items()), []
+    return {k: k for k in saved}, 0, sorted(k for k in saved if live_name(k) not in want)
+
+
 def load_adapter(base, adapter: Path):
     """The adapter on ``base``, with every one of its tensors loaded, or stop.
 
@@ -75,18 +102,8 @@ def load_adapter(base, adapter: Path):
     model = get_peft_model(base, cfg)
     want = {k for k in model.state_dict() if "lora_" in k}
     sd = load_peft_weights(str(adapter), device="cpu")
-
-    def named(key):   # the saved key as the live model names it (PEFT adds the adapter's name)
-        for part in ("lora_A", "lora_B"):
-            key = key.replace(f".{part}.weight", f".{part}.default.weight")
-        return key
-
-    renamed = 0
-    if not {named(k) for k in sd} <= want:
-        fixed = {k.replace(".language_model.", "."): v for k, v in sd.items()}
-        if {named(k) for k in fixed} <= want:
-            renamed, sd = len(sd), fixed
-    lost = sorted(k for k in sd if named(k) not in want)
+    names, renamed, lost = fit_keys(sd, want)
+    sd = {names[k]: v for k, v in sd.items()}
     if lost or len(sd) != len(want):
         raise SystemExit(f"the adapter does not fit the model: {len(lost)} of {len(sd)} tensors name no module "
                          f"(first: {lost[:1]}), the model has {len(want)} LoRA tensors; nothing merged")
@@ -97,6 +114,24 @@ def load_adapter(base, adapter: Path):
     if zero:
         raise SystemExit(f"{zero} LoRA B tensors are all zero after loading: the adapter is not applied")
     return model, {"tensors": len(sd), "renamed_language_model": renamed}
+
+
+def scale_lora(model, s: float) -> int:
+    """Every LoRA B matrix of ``model`` times ``s``: the adapter's change to each weight (scaling * B @ A) is
+    then ``s`` times what it was, in the forward pass and in the merge alike (FIX_PLAN.md Stage 2: a part-strength
+    merge).  The number of B matrices scaled; strength 1 leaves the model as it is."""
+    import torch
+    n = 0
+    if s == 1.0:
+        return n
+    with torch.no_grad():
+        for name, p in model.named_parameters():
+            if "lora_B" in name:
+                p.mul_(s)
+                n += 1
+    if not n:
+        raise SystemExit("no LoRA B matrix to scale: the adapter is not on the model")
+    return n
 
 
 def merge(args, merged: Path) -> dict:
@@ -111,30 +146,47 @@ def merge(args, merged: Path) -> dict:
         base = AutoModelForCausalLM.from_pretrained(args.base, revision=args.revision, dtype=torch.bfloat16,
                                                     device_map="cpu" if args.cpu else "auto")
         tok = AutoTokenizer.from_pretrained(args.tokenizer or args.base, revision=args.revision)
-    probe = plain = None
+    probe = first = None
     if args.verify_merge:
         text = "Draft the stationing along BASE:ALIGN-1 on sheet C-101 at 1\" = 40'. " * 40
         probe = tok(text, return_tensors="pt", add_special_tokens=False)["input_ids"][:, :args.verify_merge]
         probe = probe.to(next(base.parameters()).device)
+
+    def logits(m):
         with torch.no_grad():
-            plain = base(input_ids=probe).logits.float()   # the base alone, before any adapter
-    model, loaded = load_adapter(base, args.adapter)
-    info = {"adapter": str(args.adapter), "adapter_load": loaded}
+            return m(input_ids=probe).logits.float()
+
+    # each adapter in turn, its change to the weights times its strength (``scale_lora``), folded in before the
+    # next is put on: W + s1 dW1 + s2 dW2.  The first adapter's records keep the names one adapter always had.
+    info = {"adapters": []}
+    model = base
+    for adapter, s in zip(args.adapter, args.scale):
+        plain = logits(model) if probe is not None else None   # before this adapter
+        if first is None:
+            first = plain                                       # the base alone
+        lora, loaded = load_adapter(model, adapter)
+        scale_lora(lora, s)
+        step = {"adapter": str(adapter), "scale": s, "adapter_load": loaded}
+        if probe is not None:
+            before = logits(lora)
+            step["adapter_moves_logits"] = moved = float((before - plain).abs().max())
+            if moved == 0.0 and s != 0.0:
+                raise SystemExit(f"{adapter} leaves the logits unchanged: it is not applied; nothing merged")
+        model = lora.merge_and_unload()
+        if probe is not None:
+            after = logits(model)
+            step["verify_merge"] = {"tokens": int(probe.shape[1]),
+                                    "max_abs_logit_diff": float((before - after).abs().max()),
+                                    "mean_abs_logit_diff": float((before - after).abs().mean()),
+                                    "argmax_agree": float((before.argmax(-1) == after.argmax(-1)).float().mean())}
+        info["adapters"].append(step)
+    one = info["adapters"][0]
+    info.update({k: one[k] for k in ("adapter", "adapter_load", "adapter_moves_logits", "verify_merge") if k in one})
+    info["scales"] = list(args.scale)
+    if len(info["adapters"]) > 1 and probe is not None:   # the check that counts: the merge against each step
+        info["verify_merge"] = min((st["verify_merge"] for st in info["adapters"]), key=lambda v: v["argmax_agree"])
     if probe is not None:
-        with torch.no_grad():
-            before = model(input_ids=probe).logits.float()
-        moved = float((before - plain).abs().max())
-        info["adapter_moves_logits"] = moved
-        if moved == 0.0:
-            raise SystemExit("the adapter leaves the base's logits unchanged: it is not applied; nothing merged")
-    model = model.merge_and_unload()
-    if probe is not None:
-        with torch.no_grad():
-            after = model(input_ids=probe).logits.float()
-        info["verify_merge"] = {"tokens": int(probe.shape[1]),
-                                "max_abs_logit_diff": float((before - after).abs().max()),
-                                "mean_abs_logit_diff": float((before - after).abs().mean()),
-                                "argmax_agree": float((before.argmax(-1) == after.argmax(-1)).float().mean())}
+        info["moves_base_logits"] = float((logits(model) - first).abs().max())   # 0 at strength 0
     merged.mkdir(parents=True, exist_ok=True)
     if args.tiny:
         model.config.architectures = ["Qwen3_5ForCausalLM"]
@@ -220,7 +272,10 @@ def check(server_bin: Path, gguf: Path, out: Path, args) -> dict:
 
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    p.add_argument("--adapter", type=Path, required=True)
+    p.add_argument("--adapter", type=Path, required=True, action="append",
+                   help="the adapter to merge; give it again to merge a second into the same file")
+    p.add_argument("--scale", type=float, action="append",
+                   help="the strength of the matching --adapter (default 1, today's merge; 0 gives the base)")
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--base", default=BASE)
     p.add_argument("--revision", default=REVISION)
@@ -242,6 +297,9 @@ def main(argv=None) -> int:
     p.add_argument("--cpu", action="store_true", help="merge on the CPU")
     p.add_argument("--tiny", help="a random Qwen3.5-shaped base, WIDTHxLAYERS (CPU check)")
     a = p.parse_args(argv)
+    a.scale = a.scale or [1.0] * len(a.adapter)
+    if len(a.scale) != len(a.adapter):
+        p.error(f"{len(a.scale)} --scale for {len(a.adapter)} --adapter: give one for each, or none")
     a.tokenizer = a.tokenizer or a.base
     a.out.mkdir(parents=True, exist_ok=True)
     log = a.out / "merge.log"
@@ -277,6 +335,11 @@ def main(argv=None) -> int:
             w.unlink()
     (a.out / "check.json").write_text(json.dumps(rec, indent=1) + "\n")
     print(json.dumps(rec, indent=1))
+    if (rec.get("check") or {}).get("conversation_prompt_equal") is False:
+        # the file is written and recorded, and is not to be used: it is served another text than it was trained on
+        print("STOP: the served prompt of the conversation's first request is not the trainer's render "
+              f"(conversation_prompt_equal false in {a.out / 'check.json'})", file=sys.stderr)
+        return 1
     return 0
 
 

@@ -141,9 +141,14 @@ def smoke_pick(convs: List[dict], lengths: Dict[str, list], n: int = SMOKE, long
 
 def task_key(conv: dict) -> str:
     """What a conversation is a copy of: its task's seed (the two levels and
-    the faulted copies of one task share it), else its id before the level."""
-    seed = (conv.get("header") or {}).get("seed")
-    return f"seed:{seed}" if seed is not None else str(conv["id"]).split(".")[0]
+    the faulted copies of one task share it), else its id before the level.
+    A real-sheet task has no seed of its own (every one carries 0), so it is
+    keyed by its id: by seed the whole real set would be one task."""
+    header = conv.get("header") or {}
+    seed = header.get("seed")
+    if seed is None or str(header.get("generator_version", "")).startswith("real"):
+        return str(conv["id"]).split(".")[0]
+    return f"seed:{seed}"
 
 
 def in_validation(conv: dict, fraction: float) -> bool:

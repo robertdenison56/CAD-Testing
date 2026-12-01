@@ -2,10 +2,18 @@
 # T1 on the pod, after training: merge, quantize to Q4_K_M, check, and pack what goes home.
 # Run from /workspace once runs/t1.log has stopped growing (the run ended, or the cap stopped it).
 # Uses runs/t1/adapter when the run finished; otherwise the newest whole checkpoint.
+#
+# The script stops, and packs nothing, when the file is not the trained model or is not served the text it
+# was trained on: the merge ends nonzero on a prompt that is not the trainer's render, the render check ends
+# nonzero on any issue with thinking off, and scripts/training_finish_check.py holds check.json and
+# render-check.json to what they have to say (2026-11-28; before, each of these only printed).
+# Every checkpoint's adapter goes home with the merged one (about 320 MB each), so an earlier step can be
+# merged and read later; KEEP_CHECKPOINTS=none leaves them on the pod.
 set -euo pipefail
 cd /workspace
 export HF_HUB_ENABLE_HF_TRANSFER=0
 OUT=runs/t1
+PORT=8099
 
 if pgrep -f "training_lora.py" > /dev/null; then echo "the trainer is still running"; exit 1; fi
 
@@ -26,25 +34,49 @@ python scripts/training_merge_quantize.py --adapter "$ADAPTER" --out "$OUT/gguf"
     --llama-cpp /workspace/llama.cpp \
     --conversation results/training/d1-train-vague.jsonl D1-010000-fd165b673b09.vague 2>&1 | tee runs/t1-merge.log
 
-python - <<'EOF'
-import json
-c = json.load(open("runs/t1/gguf/check.json"))
-print(json.dumps({k: c[k] for k in c if k in ("adapter_load", "adapter_moves_logits", "verify_merge", "conversation_prompt_equal", "sha256", "bytes")}, indent=1)[:1200])
-EOF
+# The merge's own record: the adapter loaded whole and moved the base, the merge answers as it did.
+python scripts/training_finish_check.py "$OUT/gguf/check.json"
 
-# The real file's embedded template against the training text: expect 0 issues.
-llama.cpp/build/bin/llama-server -m "$OUT/gguf/model-Q4_K_M.gguf" -c 4096 --jinja --port 8099 > runs/t1-server.log 2>&1 &
+# The real file's embedded template against the training text: 0 issues with thinking off, or stop.
+llama.cpp/build/bin/llama-server -m "$OUT/gguf/model-Q4_K_M.gguf" -c 4096 --jinja --port "$PORT" > runs/t1-server.log 2>&1 &
 SERVER=$!
-sleep 45
-python scripts/training_render_check.py results/training --server http://127.0.0.1:8099 \
+up() { python -c "import sys, urllib.request
+try:
+    sys.exit(0 if b'ok' in urllib.request.urlopen('http://127.0.0.1:$PORT/health', timeout=2).read() else 1)
+except Exception:
+    sys.exit(1)"; }
+for _ in $(seq 1 150); do up && break; kill -0 "$SERVER" 2>/dev/null || break; sleep 2; done
+up || { echo "STOP: llama-server did not load the file within 5 minutes (runs/t1-server.log)"
+        kill "$SERVER" 2>/dev/null || true; exit 1; }
+RENDER=0
+python scripts/training_render_check.py results/training --server "http://127.0.0.1:$PORT" \
     --serve-template nothink --thinking off --per-file 1 \
     --tokenizer tokenizer/tokenizer.json --template tokenizer/chat_template.jinja \
-    --out runs/t1-render-check 2>&1 | tee runs/t1-render.log | tail -5
-kill $SERVER || true
+    --out runs/t1-render-check > runs/t1-render.log 2>&1 || RENDER=$?
+kill "$SERVER" 2>/dev/null || true
+tail -5 runs/t1-render.log
+[ "$RENDER" -eq 0 ] || { echo "STOP: the render check ended $RENDER (runs/t1-render.log)"; exit 1; }
+python scripts/training_finish_check.py "$OUT/gguf/check.json" \
+    --render runs/t1-render-check/render-check.json | tee runs/t1-finish-check.log
 
 sha256sum "$OUT/gguf/model-Q4_K_M.gguf" | tee runs/t1-gguf.sha256
-tar cf runs/t1-back.tar "$OUT/gguf/model-Q4_K_M.gguf" "$OUT/gguf/check.json" "$ADAPTER" "$OUT/merged-from.txt" \
-    "$OUT/metrics.jsonl" "$OUT/run.json" "$OUT/prepared.json" \
-    runs/t1.log runs/t1-prepare.log runs/t1-merge.log runs/t1-render.log runs/t1-gguf.sha256 runs/t1-render-check
+
+# What goes home: the file and its records, the adapter it was merged from, and the other checkpoints' adapters.
+HOME_FILES=()
+for f in "$OUT/gguf/model-Q4_K_M.gguf" "$OUT/gguf/check.json" "$ADAPTER" "$OUT/merged-from.txt" \
+         "$OUT/metrics.jsonl" "$OUT/run.json" "$OUT/prepared.json" "$OUT/selection.json" \
+         runs/t1.log runs/t1-prepare.log runs/t1-merge.log runs/t1-render.log \
+         runs/t1-finish-check.log runs/t1-gguf.sha256 runs/t1-render-check; do
+    if [ -e "$f" ]; then HOME_FILES+=("$f"); else echo "not there, not packed: $f"; fi
+done
+if [ "${KEEP_CHECKPOINTS:-all}" != "none" ]; then
+    for d in "$OUT"/checkpoint-*/; do
+        [ -f "${d}adapter_model.safetensors" ] || continue
+        [ "${d%/}" = "$ADAPTER" ] && continue      # packed whole above
+        HOME_FILES+=("${d}adapter_model.safetensors")
+        [ -f "${d}adapter_config.json" ] && HOME_FILES+=("${d}adapter_config.json")
+    done
+fi
+tar cf runs/t1-back.tar "${HOME_FILES[@]}"
 ls -la runs/t1-back.tar
 echo "FINISH OK: runpodctl send runs/t1-back.tar"

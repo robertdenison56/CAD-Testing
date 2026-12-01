@@ -202,8 +202,10 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import random
 import re
 import sys
+import zlib
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -3589,6 +3591,38 @@ def _widths(request: str, alignment: str, sheets: Sequence[str], state: Dict[str
     return {"carry": carry, "done": done, "dims": dims}
 
 
+#: the first turn's words, one per conversation (FIX_PLAN.md Stage 3, item 3): until 2026-11-30 every recording
+#: opened with the first, word for word, and a trained file opened every episode with it, whatever the task
+OPENINGS = (
+    "See what the document holds first: its sheets, layers and design.",
+    "Read the drawing before changing it: the sheets, the layers and the design it holds.",
+    "First, what is in the file: its summary and its layers.",
+    "Look at the document as it stands: which sheets, which layers, which alignments.",
+    "Start from what the file already has: the sheets, the layer list, the design.",
+    "Check the document's contents before drawing anything.",
+    "What does the drawing hold? Its summary and its layers first.",
+    "Nothing gets drawn until the file has been read: the document summary, then the layers.",
+    "The document first: what sheets and design it has, and which layers exist.",
+    "Begin with a read of the file, so the work starts from what is already in it.",
+    "Get the lay of the file: its sheets and design, and the layers to draw on.",
+    "Two reads before anything else: the document's state and its layer list.",
+)
+
+
+def _voice(text: str) -> random.Random:
+    """The wording's dice for one task, from its request: the same request is recorded the same way every
+    time, and two requests are not recorded alike."""
+    return random.Random(zlib.crc32(text.encode("utf-8")))
+
+
+def closing_note(done: Sequence[str]) -> str:
+    """The submit note: what was done, in the order it was done.  It starts with the first act ("Stationed",
+    "Filled", "Drew"), never with a word every note starts with: the recordings' "Done: " taught a trained
+    file to open its note with "Done" whatever it had done (FIX_PLAN.md §3, issue 2)."""
+    said = "; ".join(done)
+    return said[:1].upper() + said[1:] + "." if said else "Nothing in the drawing needed changing."
+
+
 def solve(text: str, phases: Sequence[str]) -> Generator[Turn, List[dict], Turn]:
     """Draft ``phases`` for the task ``text`` asks, a turn at a time: yields a
     ``Turn``, is sent that turn's results, and returns the turn it submits
@@ -3614,13 +3648,18 @@ def solve(text: str, phases: Sequence[str]) -> Generator[Turn, List[dict], Turn]
         lead, carry = carry, ""
         return (lead + " " if lead else "") + words
 
-    # -- what the document holds
+    # -- what the document holds: the two reads in either order, said one of several ways (no turn that every
+    #    recording opens with, FIX_PLAN.md Stage 3, item 3)
+    voice = _voice(text)
     calls = [_q("get_document_state", detail="summary"), _q("list_layers")]
-    results = yield Turn("See what the document holds first: its sheets, layers and design.", calls)
+    if voice.random() < 0.5:
+        calls.reverse()
+    results = yield Turn(voice.choice(OPENINGS), calls)
     _ok(results, calls)
-    summary = results[0]["summary"]
+    read = {c.name: r for c, r in zip(calls, results)}
+    summary = read["get_document_state"]["summary"]
     meta = summary.get("meta") or {}
-    layers = {row["name"] for row in results[1]["layers"]}
+    layers = {row["name"] for row in read["list_layers"]["layers"]}
     sheets = [s["name"] for s in summary.get("sheets") or []]
     own = list(summary.get("alignments") or [])
 
@@ -4332,7 +4371,7 @@ def solve(text: str, phases: Sequence[str]) -> Generator[Turn, List[dict], Turn]
                         + (f", leaving {_and(blank)} blank because nothing in the document gives "
                            f"{'it' if len(blank) == 1 else 'them'}" if blank else ""))
 
-    return Turn(carry, [_q("submit", note="Done: " + "; ".join(done) + ".")])
+    return Turn(carry, [_q("submit", note=closing_note(done))])
 
 
 def covers(task: Task) -> List[str]:

@@ -159,7 +159,12 @@ PROBE_NAMES = ("hard-pilots", "pilot-dev")
 #: the harder sets (2026-11-03): whole-sheet jobs on the seeded generator, and the whole job
 #: plus the heaviest whole-line tasks on the redrafted sheets; each ranked on its own board
 HARD_NAMES = ("d1-test-hard", "d1-real-hard")
-NAMES = SEEDED_NAMES + REAL_NAMES + PROBE_NAMES + HARD_NAMES
+#: the second validation sets (2026-11-30, FIX_PLAN.md Stage 1), read beside ``d1-dev`` and
+#: ``d1-real-dev`` so that a checkpoint's dev read sees 5 points, never ranked: ``d1-dev-b``,
+#: 100 seeded tasks on ``d1-test``'s dials on seeds 3000-3099, which no other set uses, and
+#: ``d1-real-dev-b``, every catalogue task on ``d1-real-dev``'s sheets that it does not hold
+DEV_B_NAMES = ("d1-dev-b", "d1-real-dev-b")
+NAMES = SEEDED_NAMES + REAL_NAMES + PROBE_NAMES + HARD_NAMES + DEV_B_NAMES
 #: the validated real-sheet tasks the real sets are drawn from
 REAL_CATALOG = REPO / "benchmarks" / "real_tasks" / "catalog.json"
 #: the validated whole-job tasks (tasks.types.REAL_JOB_TYPES), ``d1-real-hard``'s own
@@ -591,7 +596,7 @@ TRAIN_CATALOG = REPO / "benchmarks" / "real_tasks" / "catalog-train.json"
 
 def is_real(name: str) -> bool:
     """Whether ``name`` is a set on the redrafted sample sheets."""
-    return name in REAL_NAMES or name == "d1-real-hard" or name in REAL_TRAIN_NAMES
+    return name in REAL_NAMES or name in ("d1-real-hard", "d1-real-dev-b") or name in REAL_TRAIN_NAMES
 
 
 def is_probe(name: str) -> bool:
@@ -827,6 +832,10 @@ def build_real(name: str, catalog_path=None) -> dict:
     elif name == "d1-real-dev":
         chosen = _pick([t for t in tasks if t["sheet_id"] in dev],
                        {ty: REAL_DEV_PER_TYPE for ty in REAL_TASK_TYPES})
+    elif name == "d1-real-dev-b":
+        held = {t["task_id"] for t in _pick([t for t in tasks if t["sheet_id"] in dev],
+                                            {ty: REAL_DEV_PER_TYPE for ty in REAL_TASK_TYPES})}
+        chosen = [t for t in tasks if t["sheet_id"] in dev and t["task_id"] not in held]
     else:
         raise ValueError(f"unknown real task set {name!r}; sets: "
                          f"{', '.join(REAL_NAMES + ('d1-real-hard',))}")
@@ -850,6 +859,8 @@ def build(name: str) -> dict:
         seeds = range(1, 51)
     elif name == "d1-test":
         seeds = range(1000, 1100)
+    elif name == "d1-dev-b":
+        seeds = range(3000, 3100)
     elif name == "d1-variance":
         manifest = build("d1-test")
         return {**manifest, "taskset": name, "parent": "d1-test",

@@ -709,10 +709,18 @@ def test_a_checkpoints_entry_carries_the_bases_sampling_and_its_own_label():
     mod = _add_checkpoint()
     data = json.loads((SCRIPT.parent / "models.json").read_text())
     base = data["models"]["qwen3.5-9b"]
+    sent = dict(base["extra_body"])
     e = mod.add(data, CK, "qwen3.5-9b", "roaddraft/qwen3.5-9b-t1s", check={"gguf_sha256": "cd" * 32, "adapter": "runs/x"},
                 today="2026-11-15")
     assert e["label"] == QCK and e["lms_key"] == "roaddraft/qwen3.5-9b-t1s" and e["vision"] is False
-    assert (e["extra_body"], e["context"], e["quantization"]) == (base["extra_body"], base["context"], "Q4_K_M")
+    # the base's sampling, and the repeat penalty LM Studio gives the hub's file and not an imported one
+    plain = {k: v for k, v in sent.items() if k != "repeat_penalty"}
+    assert mod.add({"models": {"b": dict(base, extra_body=plain)}}, "c", "b", "k")["extra_body"] == dict(plain, repeat_penalty=1.0)
+    assert e["extra_body"] == dict({"repeat_penalty": 1.0}, **sent)
+    assert (e["context"], e["quantization"]) == (base["context"], "Q4_K_M")
+    own = {"models": {"b": dict(base, extra_body=dict(plain, repeat_penalty=1.05))}}
+    assert mod.add(own, "c", "b", "k")["extra_body"]["repeat_penalty"] == 1.05      # the base's own value wins
+    assert base["extra_body"] == sent                                               # and the base's entry is not touched
     assert e["checkpoint"]["sha256"] == "cd" * 32 and e["checkpoint"]["base"] == "qwen3.5-9b"
     assert "variant" not in e                           # the file is its own key: no variant to select
     with pytest.raises(ValueError, match="already"):    # never over an entry, never under the base's key or label

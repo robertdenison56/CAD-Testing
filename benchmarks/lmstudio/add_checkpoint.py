@@ -6,7 +6,8 @@ NAME is the short name the queue is given (``CKPT=NAME``), for example ``qwen3.5
 ``lms ls`` shows on the PC after ``lms import model-Q4_K_M.gguf``. The entry copies what a like-for-like run
 needs from the base's entry (the sampling ``extra_body``, the context, the quantization) and records where the
 file came from: the sha256 and the adapter from ``check.json`` (``scripts/training_merge_quantize.py``), or
-``--sha256`` when there is no check file. ``vision`` is false: the merge drops the vision tower, so the queue
+``--sha256`` when there is no check file. It also sends ``repeat_penalty`` 1.0 (``IMPORTED``): LM Studio runs
+the hub's own file of the base at 1.0 and gives an imported file 1.1, and the base's entry sends neither. ``vision`` is false: the merge drops the vision tower, so the queue
 runs the text pilots only. The label, ``<NAME>-<quant>-lms``, is what the run ids and the board row carry; an
 entry is never overwritten (``--replace`` to write it again).
 
@@ -22,6 +23,11 @@ from pathlib import Path
 
 SPECS = Path(__file__).resolve().parent / "models.json"
 CARRIED = ("quantization", "context", "extra_body")     # what makes the checkpoint's runs like the base's
+#: what a file imported into LM Studio has to be sent that the hub's own file of the base is not: LM Studio
+#: runs the hub file at repeat penalty 1.0 and gives an imported one its default of 1.1, and the harness sends
+#: only what the entry holds.  The same file read 14.9 points lower on d1-dev at 1.1 (T1.md, section 10).  A
+#: value the base's own entry sends wins.
+IMPORTED = {"repeat_penalty": 1.0}
 
 
 def quant_tag(quantization: str) -> str:
@@ -41,10 +47,15 @@ def entry(name: str, base_name: str, base: dict, lms_key: str, sha256: str = Non
          "label": f"{name}-{quant_tag(base['quantization'])}-lms",
          "lms_key": lms_key}
     e.update({k: base[k] for k in CARRIED})
+    sent = dict(base["extra_body"] or {})
+    e["extra_body"] = dict(sent, **{k: v for k, v in IMPORTED.items() if k not in sent})
     e["vision"] = False
     e["checkpoint"] = {"base": base_name, "base_lms_key": base.get("lms_key"), "sha256": sha,
                        "adapter": check.get("adapter"), "thinking": "off (the no-think template is in the file)",
                        "added": today or datetime.date.today().isoformat()}
+    steps = check.get("adapters") or []
+    if len(steps) > 1 or any(s.get("scale", 1.0) != 1.0 for s in steps):   # a part-strength or two-adapter merge
+        e["checkpoint"]["adapters"] = [{"adapter": s.get("adapter"), "scale": s.get("scale")} for s in steps]
     if note:
         e["notes"] = note
     return e

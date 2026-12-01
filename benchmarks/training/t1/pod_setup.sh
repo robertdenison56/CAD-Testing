@@ -20,7 +20,7 @@ if [ ! -d llama.cpp ]; then
 fi
 # llama-server's web UI bundle check fails on b12340: make it a warning.
 sed -i '137s/FATAL_ERROR/WARNING/' llama.cpp/scripts/ui-assets.cmake
-cmake -S llama.cpp -B llama.cpp/build -DGGML_CUDA=ON
+cmake -S llama.cpp -B llama.cpp/build -DGGML_CUDA=${LLAMA_CUDA:-ON}   # OFF: a merge-only pod (minutes, not 40)
 cmake --build llama.cpp/build -j 32 --target llama-quantize llama-server
 
 python - <<'EOF'
