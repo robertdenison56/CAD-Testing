@@ -115,6 +115,20 @@ manifests, ``{"taskset", "generator_version", "spec_hash", "tasks": [{"seed",
   state comes back cut.  One sheet, one to three curves, two in three through
   a turned viewport (77 of ``d1-real``'s 100 are), no station equation.  An
   entry carries ``"bulk": true``.
+- ``d1-train-notes`` (2026-12-01, FIX_PLAN.md Stage 3 item 1): bulked sheets of the
+  training-only type ``base-notes``, seeds 27000-27399: a finished sheet that carries
+  callouts already, and a spread of construction notes handed back, each with the
+  station and offset its leader points at.  The seeded counterpart of
+  ``real-construction-callouts``, a quarter of ``d1-real`` and a type no training
+  conversation showed.  One sheet, one to three curves, two in three through a turned
+  viewport, no station equation; ``"bulk": true`` on every entry.
+- ``d1-train-bulk-jobs`` (2026-12-01, FIX_PLAN.md Stage 3 item 2): the rest of a real
+  sheet's jobs at a real sheet's size, seeds 28000-29039, over eight types
+  (``BULK_JOB_TYPES``): all of a line's alignment data, its curve table, an agency
+  border's title block, a blank sheet to annotate, a sheet to set up, the whole plan
+  sheet, the base drawings to attach again, and a line to draw in the design file.  With
+  ``d1-train-bulk`` and ``d1-train-notes`` every real task type has a seeded counterpart
+  on a bulked sheet.  Same dials; the line to draw has no sheet, so no turned viewport.
 
 - ``train-deeds``, ``train-qa`` (2026-11-13, plan §8 build 5): the reasoning
   families that need none of the pilots' sheets, as generated probe tasks on the
@@ -140,7 +154,7 @@ import hashlib
 import json
 from collections import Counter
 from pathlib import Path
-from typing import Dict, Iterable, List, Optional, Sequence
+from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
 from roaddraft.tasks.brief import GENERATOR_VERSION, Task
 from roaddraft.tasks.generator import generate_task
@@ -200,6 +214,10 @@ TRAIN_NAMES = ("d1-train", "d1-train-hard", "d1-train-twist", "d1-train-crowd", 
 TRAIN_NAMES += ("d1-train-breaks",)
 #: ... and the bulked sheets (2026-11-25), on a line of its own for the same reason
 TRAIN_NAMES += ("d1-train-bulk",)
+#: ... and the bulked sheets' construction notes (2026-12-01)
+TRAIN_NAMES += ("d1-train-notes",)
+#: ... and the rest of a real sheet's jobs on bulked sheets (2026-12-01)
+TRAIN_NAMES += ("d1-train-bulk-jobs",)
 TRAIN_SEEDS = range(10000, 11200)
 TRAIN_HARD_SEEDS = range(12000, 12300)
 #: ``d1-train-twist`` (2026-11-11): twisted sheets on seeds of their own, over the seeded
@@ -238,6 +256,15 @@ BREAKS_SHEETS = (2, 3, 2, 3, 1)
 #: ``d1-train-bulk`` (2026-11-25): seeded sheets at a real sheet's size (``tasks.bulk``),
 #: on seeds of their own
 TRAIN_BULK_SEEDS = range(26000, 26600)
+#: ``d1-train-notes`` (2026-12-01): bulked sheets whose construction callouts are the task
+#: (``tasks.bulk.NOTES_TYPE``), on seeds of their own
+TRAIN_NOTES_SEEDS = range(27000, 27400)
+#: ``d1-train-bulk-jobs`` (2026-12-01): the other real task types' seeded counterparts on
+#: bulked sheets, on seeds of their own, in this cycle
+TRAIN_BULK_JOBS_SEEDS = range(28000, 29040)
+BULK_JOB_TYPES = ("base-alignment-data", "base-curve-table", "base-title-block",
+                  "base-annotate-sheet", "base-sheet-setup", "base-plan-sheet",
+                  "base-attach-reference", "base-draw-alignment")
 BREAKS_CURVES = (1, 2, 3, 4)
 #: the generated probe tasks of plan §8 build 5 (2026-11-13): the reasoning families that need
 #: none of the pilots' sheets, run on the pilots' own harness (``eval.probe_tasks``) and graded
@@ -304,6 +331,101 @@ def _bulk_entry(seed: int, index: int) -> dict:
             entry["dialed"] = {"task_type": d["task_type"], "sheets": 1}
         return entry
     raise RuntimeError(f"seed {seed}: no bulked task generates")
+
+
+def notes_dials(index: int) -> dict:
+    """The dials of the ``index``-th task of ``d1-train-notes``: one sheet of the notes
+    type, the curve count cycling through its three and the viewport turned on two rounds
+    in three of those; no station equation."""
+    from roaddraft.tasks.bulk import NOTES_TYPE
+    return {"task_type": NOTES_TYPE, "curves": CURVES[index % len(CURVES)],
+            "twist": (index // len(CURVES)) % 3 != 0, "equations": False, "sheets": 1}
+
+
+def _notes_task(seed: int, index: int) -> Tuple[dict, Task]:
+    """The ``index``-th entry of ``d1-train-notes`` and its task; ``RuntimeError`` when the
+    seed's sheet cannot carry three callouts legibly, or cannot be bulked at all."""
+    d = notes_dials(index)
+    try:
+        task = make_task(seed, d["curves"], False, d["task_type"], 1, d["twist"], bulk=True)
+    except (ValueError, AssertionError) as why:
+        raise RuntimeError(f"seed {seed}: no notes task generates ({why})") from None
+    entry = {"seed": seed, "curves": d["curves"], "equations": False,
+             "task_type": d["task_type"], "sheets": 1, "task_id": task.task_id, "bulk": True}
+    if d["twist"]:
+        entry["twist"] = True
+    return entry, task
+
+
+def _notes_entry(seed: int, index: int) -> dict:
+    return _notes_task(seed, index)[0]
+
+
+def jobs_dials(index: int) -> dict:
+    """The dials of the ``index``-th task of ``d1-train-bulk-jobs``: one sheet, the type
+    cycling through ``BULK_JOB_TYPES``, the curve count through its three on every round
+    of the types, and the viewport turned on two rounds in three of those; no station
+    equation.  The line to draw in its design file has no sheet to turn."""
+    n = len(BULK_JOB_TYPES)
+    ttype = BULK_JOB_TYPES[index % n]
+    return {"task_type": ttype, "curves": CURVES[(index // n) % len(CURVES)],
+            "twist": (index // (n * len(CURVES))) % 3 != 0 and ttype != "base-draw-alignment",
+            "equations": False, "sheets": 1}
+
+
+def _jobs_task(seed: int, index: int) -> Tuple[dict, Task]:
+    """The ``index``-th entry of ``d1-train-bulk-jobs`` and its task; ``RuntimeError`` for a
+    seed whose sheet does not make one of its type (a title block on the seeded border,
+    a sheet the reference cannot finish at 100)."""
+    d = jobs_dials(index)
+    try:
+        task = make_task(seed, d["curves"], False, d["task_type"], 1, d["twist"], bulk=True)
+    except (ValueError, AssertionError) as why:
+        raise RuntimeError(f"seed {seed}: no {d['task_type']} task generates ({why})") from None
+    entry = {"seed": seed, "curves": d["curves"], "equations": False,
+             "task_type": d["task_type"], "sheets": 1, "task_id": task.task_id, "bulk": True}
+    if d["twist"]:
+        entry["twist"] = True
+    return entry, task
+
+
+def _jobs_entry(seed: int, index: int) -> dict:
+    return _jobs_task(seed, index)[0]
+
+
+#: the sets built a seed at a time by a maker that hands back the task with its entry:
+#: ``{set: (seeds, maker)}``.  ``scripts/record_seeded_set.py`` draws and records such a set
+#: in one pass, a bulked sheet being half a minute to draw
+SEEDED_MAKERS: Dict[str, tuple] = {"d1-train-notes": (TRAIN_NOTES_SEEDS, _notes_task),
+                                   "d1-train-bulk-jobs": (TRAIN_BULK_JOBS_SEEDS, _jobs_task)}
+
+
+def _entry_or_none(job: tuple):
+    """One entry of a set built a seed at a time, or None for a seed that makes none: what
+    a worker process runs (``_seeded_entries``)."""
+    maker, seed, index = job
+    try:
+        return maker(seed, index)
+    except RuntimeError:
+        return None
+
+
+def _seeded_entries(maker, seeds) -> Tuple[List[dict], List[int]]:
+    """``(entries, skipped seeds)`` of a set whose every seed is tried by ``maker(seed,
+    index)``.  A bulked sheet takes half a minute to draw and check, so with
+    ``ROADDRAFT_WORKERS`` set above 1 the seeds are shared among that many processes; the
+    entries come back in seed order either way, so the manifest is the same."""
+    import os
+    jobs = [(maker, seed, i) for i, seed in enumerate(seeds)]
+    workers = int(os.environ.get("ROADDRAFT_WORKERS") or 1)
+    if workers > 1:
+        from roaddraft.eval.pools import process_pool
+        with process_pool(workers) as pool:
+            made = list(pool.map(_entry_or_none, jobs, chunksize=1))
+    else:
+        made = [_entry_or_none(job) for job in jobs]
+    return ([e for e in made if e is not None],
+            [seed for (_m, seed, _i), e in zip(jobs, made) if e is None])
 
 
 def revise_dials(index: int) -> dict:
@@ -960,6 +1082,14 @@ def build(name: str) -> dict:
                 "spec_version": DRAFTING_SPEC_V1["version"],
                 "spec_hash": spec_hash(DRAFTING_SPEC_V1), "skipped_seeds": skipped,
                 "tasks": tasks}
+    elif name in ("d1-train-notes", "d1-train-bulk-jobs"):
+        tasks, skipped = _seeded_entries(
+            *((_notes_entry, TRAIN_NOTES_SEEDS) if name == "d1-train-notes"
+              else (_jobs_entry, TRAIN_BULK_JOBS_SEEDS)))
+        return {"taskset": name, "generator_version": GENERATOR_VERSION,
+                "spec_version": DRAFTING_SPEC_V1["version"],
+                "spec_hash": spec_hash(DRAFTING_SPEC_V1), "skipped_seeds": skipped,
+                "tasks": tasks}
     else:
         raise ValueError(f"unknown task set {name!r}; sets: "
                          f"{', '.join(NAMES + TRAIN_NAMES + PROBE_TRAIN_NAMES)}")
@@ -1127,7 +1257,66 @@ def train_overlap(root=None) -> List[str]:
     return problems
 
 
+# ------------------------------------------------------------ drawn sheets kept (2026-12-01)
+
+_CODE_MARK: Optional[str] = None
+
+
+def _code_mark() -> str:
+    """A mark of the code a generated task depends on: every module of the package but
+    the recorders' and this one's own (``trajectories``, ``eval``).  A kept task is read
+    back only under the mark it was drawn under."""
+    global _CODE_MARK
+    if _CODE_MARK is None:
+        root = REPO / "src" / "roaddraft"
+        digest = hashlib.sha1()
+        for path in sorted(root.rglob("*.py")):
+            rel = path.relative_to(root).as_posix()
+            if rel.startswith(("trajectories/", "eval/")):
+                continue
+            digest.update(rel.encode())
+            digest.update(hashlib.sha1(path.read_bytes()).digest())
+        _CODE_MARK = digest.hexdigest()[:12]
+    return _CODE_MARK
+
+
+def _kept_path(entry: dict) -> Optional[Path]:
+    """Where a bulked entry's drawn task is kept, when ``ROADDRAFT_TASK_CACHE`` names a
+    folder: a bulked sheet takes half a minute to draw and check, and recording a set
+    again (a change to the drafter's words, say) would draw every one again.  Off unless
+    the variable is set, so every run that scores is drawn fresh."""
+    import os
+    root = os.environ.get("ROADDRAFT_TASK_CACHE")
+    if not root or not entry.get("bulk") or not entry.get("task_id"):
+        return None
+    return Path(root) / _code_mark() / f"{entry['task_id']}.pkl"
+
+
+def keep_task(entry: dict, task: Task) -> None:
+    """Keep a drawn task for ``_kept_path`` to hand back (no-op with the cache off)."""
+    import os
+    import pickle
+    path = _kept_path(entry)
+    if path is None or task.task_id != entry["task_id"] or path.exists():
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(f".{os.getpid()}.tmp")
+    tmp.write_bytes(pickle.dumps(task))
+    tmp.replace(path)
+
+
 def task_from_entry(entry: dict, strict: bool = True, level: str = "explicit") -> Task:
+    path = _kept_path(entry)
+    if path is not None and path.exists():
+        import pickle
+        return pickle.loads(path.read_bytes())
+    task = _task_from_entry(entry, strict, level)
+    if path is not None:
+        keep_task(entry, task)
+    return task
+
+
+def _task_from_entry(entry: dict, strict: bool = True, level: str = "explicit") -> Task:
     """The task a manifest entry names; with ``strict`` its id must match.  A
     real-sheet entry (it names a ``sheet_id``) is rebuilt from the redrafted
     sheet by ``tasks.real.build_real_task``; a probe entry (it names a
@@ -1182,7 +1371,9 @@ __all__ = ["NAMES", "SEEDED_NAMES", "REAL_NAMES", "REAL_CATALOG", "REAL_PER_GROU
            "TRAIN_REVISE_SEEDS", "revise_dials", "TRAIN_TWIST_WIDTH_SEEDS", "TWIST_WIDTH_TYPES",
            "twist_width_dials", "TRAIN_REVISE_BASE_SEEDS", "revise_base_dials", "shared",
            "train_overlap", "TRAIN_BREAKS_SEEDS", "breaks_dials",
-           "TRAIN_BULK_SEEDS", "bulk_dials", "REAL_TRAIN_NAMES", "TRAIN_CATALOG"]
+           "TRAIN_BULK_SEEDS", "bulk_dials", "REAL_TRAIN_NAMES", "TRAIN_CATALOG",
+           "TRAIN_NOTES_SEEDS", "notes_dials", "TRAIN_BULK_JOBS_SEEDS", "BULK_JOB_TYPES",
+           "jobs_dials", "SEEDED_MAKERS"]
 
 
 # ------------------------------------------------------------ stage T2 (2026-11-15)

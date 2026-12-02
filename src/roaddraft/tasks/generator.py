@@ -850,6 +850,31 @@ def generate_task(seed: int, curves: Optional[int] = None, equations: bool = Fal
                 sh["north_arrow"] = {"position": list(edge["north_arrow"]),
                                      "scale": sheet_spec["north_arrow"]["scale"],
                                      **({"rotation_deg": turn} if turn else {})}
+            if "title" in ttype.asks:
+                # the title block is the task: the fields a drafter fills on this border are
+                # asked for under the border's own names, as on a real sheet (``tasks.real``);
+                # the rest of the block is lettered on the sheet as handed over
+                from roaddraft.tasks.real import TITLE_FIELDS, TITLE_VAGUE
+                full = sh["title_block_fields"]
+                fills = [(k, label) for k, label in TITLE_FIELDS.get(edge["template"], ())
+                         if str(full.get(k) or "").strip()]
+                # the two fields a real sheet's request always names, and up to four more of
+                # the border's; a request states every one it asks for, whatever its level
+                # (a field no request states could only be made up)
+                pick = random.Random(f"bulk:{int(seed)}:title-ask")
+                must = [k for k in TITLE_VAGUE.get(edge["template"], ()) if k in dict(fills)]
+                rest = [k for k, _label in fills if k not in must]
+                more = pick.sample(rest, pick.randrange(0, min(4, len(rest)) + 1))
+                asked = [(k, label) for k, label in fills if k in must or k in more]
+                sh["title_given"] = {k: v for k, v in full.items() if k not in dict(asked)}
+                sh["title_block_fields"] = {k: full[k] for k, _label in asked}
+                sh["title_labels"] = {k: label for k, label in asked}
+                sh["required_title_fields"] = [k for k, _label in asked]
+                sh["title_stated"] = {"explicit": [k for k, _label in asked],
+                                      "vague": [k for k, _label in asked]}
+        elif bulk and ttype.name == _bulk.TITLE_TYPE:
+            raise ValueError(f"seed {seed}: its sheet keeps the seeded border, and a "
+                             f"{ttype.name} task fills an agency's title block")
     deliverable = {
         "task_type": ttype.name, "sheets": sheet_dicts, "feet_per_inch": float(fpi),
         "pavement": {"half_width_ft": half_width, "offsets_ft": [-half_width, half_width],
@@ -878,13 +903,32 @@ def generate_task(seed: int, curves: Optional[int] = None, equations: bool = Fal
     if ttype.basefile:
         deliverable["basefile"] = f"{route.replace(' ', '')}-base{INTERCHANGE_EXT}"
     if bulk:  # the base files as an office names them, the survey's beside the design's
-        deliverable["basefile"] = bulk_names["design_file"]
-        deliverable["design_reference"] = bulk_names["design"]
+        if ttype.name == _bulk.DRAW_TYPE:
+            # the task's own document is the design file: nothing to attach it to
+            deliverable["design_file"] = bulk_names["design_file"]
+        else:
+            deliverable["basefile"] = bulk_names["design_file"]
+            deliverable["design_reference"] = bulk_names["design"]
         deliverable["references"] = [
             {"name": r["name"], "file": r["file"], "space": "model",
              **({"after_design": True} if bulk_names["design_first"] else {})}
             for r in bulk_names["surveys"]]
         deliverable["bulk"] = {"version": _bulk.BULK_VERSION}
+        if "notes" in ttype.asks:
+            # the sheet's construction callouts (``tasks.bulk.notes``): which of them the task
+            # hands over, and where each stands, is settled once the paper is furnished
+            noted = _bulk.notes(seed, align, sheet_dicts[0]["viewport"],
+                                [tuple(box) for box in (edge["blocked"] if edge else ())],
+                                half_width, bulk_names["design"],
+                                DRAFTING_SPEC_V1["layers"]["dims"])
+            deliverable["callouts"] = noted["rows"]
+            deliverable["callout_style"] = {
+                "layer": noted["layer"][0] if noted["layer"] else DRAFTING_SPEC_V1["layers"]["dims"],
+                "description": noted["layer"][1] if noted["layer"] else "",
+                "own": bool(noted["layer"]), "height": noted["height"]}
+    elif "notes" in ttype.asks:
+        raise ValueError(f"a {ttype.name} task is a bulked one: its notes stand on a sheet at a "
+                         f"real one's size")
     design = {"design_speed_mph": v_mph,
               "alignments": {align_name: align.to_dict()},
               "profiles": {PROFILE_NAME: profile.to_dict()}}
@@ -926,6 +970,11 @@ def generate_task(seed: int, curves: Optional[int] = None, equations: bool = Fal
             _bulk.draw_survey(survey, align, sheet_dicts[0]["viewport"], seed, r["parts"])
             task.files[r["file"]] = survey.to_dict()
     drafted = sorted((p for p in ttype.given if p != "design"), key=PHASE_ORDER.index)
+    if bulk and ttype.name == _bulk.ATTACH_TYPE:
+        # the sheet was finished with its base drawings attached, so the lettering it is
+        # handed anchors through them; ``tasks.bulk.furnished`` takes them off for the task
+        task.baseline = _draft(task, ["layers", "reference"], seed).to_dict()
+        drafted = [p for p in drafted if p != "layers"]
     if ttype.design_referenced and "reference" in drafted and any(
             p in drafted for p in ("stationing", "bearings", "callouts")):
         # lettering handed over on a line that lives in the base drawing anchors through
@@ -935,6 +984,23 @@ def generate_task(seed: int, curves: Optional[int] = None, equations: bool = Fal
         drafted = [p for p in drafted if p not in first]
     if drafted:
         task.baseline = _draft(task, drafted, seed).to_dict()
+    if bulk and ttype.name == _bulk.DRAW_TYPE:
+        # the rest of what a project's design file carries, in the task's own document
+        own = Document.from_dict(task.baseline)
+        _bulk.draw_design(own, align, sheet_dicts[0]["viewport"], seed, half_width,
+                          bulk_names["side"], twist=turn)
+        task.baseline = own.to_dict()
+    if bulk and "sheet" in ttype.given and any(sh.get("title_given") for sh in sheet_dicts):
+        # the part of an agency's title block the task does not ask for is there already
+        from roaddraft.tasks.reference import session_for_task
+        session = session_for_task(task)
+        for sh in sheet_dicts:
+            result = session.execute("fill_title_block", {"sheet": sh["name"],
+                                                          "fields": sh["title_given"]})
+            if not result["ok"]:
+                raise AssertionError(f"generator bug: seed {seed}: the title block's given "
+                                     f"fields: {result['error']['message']}")
+        task.baseline = session.doc.to_dict()
     if crowd:
         from roaddraft.tasks.crowd import crowded
         task = crowded(task, seed)
@@ -942,7 +1008,8 @@ def generate_task(seed: int, curves: Optional[int] = None, equations: bool = Fal
         from roaddraft.tasks.revise import revised
         task = revised(task, seed, revise)
     if bulk:
-        task = _bulk.furnished(task, seed)
+        task = (_bulk.scratched(task, seed) if ttype.name in _bulk.SCRATCH_TYPES
+                else _bulk.furnished(task, seed))
     if OPEN_BREAKS in ttype.asks:  # the count and the breaks are the drafter's (tasks.breaks)
         from roaddraft.tasks.breaks import opened
         task = opened(task, seed)

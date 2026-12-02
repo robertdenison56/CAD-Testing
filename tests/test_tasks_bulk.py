@@ -272,7 +272,8 @@ def test_the_grounded_drafter_reads_the_head_of_a_cut_sheet_and_asks_narrowly(ta
         assert finds and all("anchor" in q or "bounds" in q for q in finds)
         assert all(r["total"] < 100 for c, r in pairs if c["name"] == "find_entities")
         words = " ".join(turn["assistant"]["text"] for turn in episode.turns)
-        assert "was cut" in words and "Its head came whole" in words
+        # (said one of several ways since 2026-12-01, ``grounded.WORDINGS``)
+        assert "cut" in words and "came whole" in words
         n = task.brief.deliverable["design_reference"]
         assert f"{n}:{task.brief.alignment_name}" in words
 
@@ -348,10 +349,15 @@ def test_the_bulk_training_set_is_600_bulked_sheets_on_seeds_of_its_own():
     assert [t["seed"] for t in rows] == kept and len(kept) >= 0.95 * len(tasksets.TRAIN_BULK_SEEDS)
     assert all(t["bulk"] and t["sheets"] == 1 and not t["equations"] for t in rows)
     assert set(t["task_type"] for t in rows) == set(BASE_LETTER_TYPES)
-    # no base lettering task and no bulked task anywhere else
+    # no base lettering task anywhere else, and no bulked task outside the bulked sets (the
+    # other two, of 2026-12-01, hold the rest of a real sheet's jobs: ``bulk.MORE_TYPES``)
+    more = ("d1-train-notes", "d1-train-bulk-jobs")
     for name in tasksets.NAMES + tuple(n for n in tasksets.TRAIN_NAMES if n != "d1-train-bulk"):
         other = tasksets.load(name)["tasks"]
-        assert not any(t.get("task_type") in BASE_LETTER_TYPES or t.get("bulk") for t in other), name
+        assert not any(t.get("task_type") in BASE_LETTER_TYPES for t in other), name
+        assert name in more or not any(t.get("bulk") for t in other), name
+        assert name not in more or all(
+            t.get("bulk") and t["task_type"] in bulk.MORE_TYPES for t in other), name
     combos = Counter((t["task_type"], t["curves"], bool(t.get("twist"))) for t in rows)
     assert set(combos) == {(ty, c, w) for ty in BASE_LETTER_TYPES for c in (1, 2, 3)
                            for w in (False, True)}

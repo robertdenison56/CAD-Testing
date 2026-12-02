@@ -492,6 +492,8 @@ def _create_plan_sheet(w: _Words, explicit: bool) -> str:
 
 def _base_plan_sheet(w: _Words, explicit: bool) -> str:
     ref = w.ref_name
+    if w.D.get("bulk"):  # at a real sheet's size, in a real sheet's words (tasks.bulk)
+        return _bulk_plan_sheet(w, explicit)
     if not explicit:
         return (f"The base drawing is attached as {ref}. Draft plan {w.sheet_list} for {w.A} in "
                 f"this file{w.breaking()}{w.turned_views()}.")
@@ -941,6 +943,140 @@ def _real_construction_callouts(w: _Words, explicit: bool) -> str:
             f"lettering and linework. The notes:\n{_note_list(w)}")
 
 
+# -- a bulked sheet's alignment data and its curve table (types.TRAIN_TASK_TYPES, tasks.bulk)
+
+
+def _base_alignment_data(w: _Words, explicit: bool) -> str:
+    if not explicit:
+        return f"Letter the alignment data of the {w.A} line on {w.sheet_list}."
+    return (f"{_base_context(w)}\n{w.A} has no annotation on this sheet yet. Letter its "
+            f"alignment data:\n{_bullets(_alignment_data(w, 'it'))}")
+
+
+def _base_curve_table(w: _Words, explicit: bool) -> str:
+    if not explicit:
+        return f"Put the curve data of the {w.A} line on {w.sheet_list}."
+    return (f"{_base_context(w)}\n{w.table()}, listing the curves of {w.A}.{_base_given(w)}")
+
+
+def _base_title_block(w: _Words, explicit: bool) -> str:
+    """An agency border's title block on a bulked sheet, in the words a real sheet's task
+    uses (``_real_title_block``): the fields under the border's own names."""
+    if not explicit:
+        return f"Fill in the title block of sheet {w.names[0]}: {_real_title_vague(w)}."
+    return (f"Fill in the title block of sheet {w.names[0]}, which is on the "
+            f"{w.sheets[0].get('template')} border: {_real_title(w, False)}.")
+
+
+def _base_annotate_sheet(w: _Words, explicit: bool) -> str:
+    """A bulked sheet handed over blank, in the words a real one's task uses
+    (``_real_annotate_sheet``); on an agency's border the title block is given under the
+    border's own names, on the seeded border as a seeded task gives it."""
+    sh = w.sheets[0]
+    agency = bool(sh.get("title_labels"))
+    if not explicit:
+        return (f"Sheet {w.names[0]} is blank. Annotate the {w.A} line and finish the sheet"
+                + (f"; title block: {_real_title_vague(w)}." if agency else "."))
+    also = [f"{r['file']} as {r['name']}" for r in w.D.get("references") or []]
+    title = (f"Fill in the title block: {_real_title(w, False)}" if agency
+             else f"Fill in the title block: {w.title()}")
+    return (f"Sheet {w.names[0]} is set up, {_a(w.size)} sheet with a viewport at {w.scale}"
+            f"{w.turned()} on {w.A}, and blank: nothing is lettered yet. {w.A} lives in the "
+            f"base drawing {w.basefile}, attached as {w.ref_name}, so reach it as "
+            f"{w.ref_name}:{w.A}."
+            + (f" The sheet file references {_and(also)} too." if also else "")
+            + f"{w.reading(stated=True)} Annotate the sheet fully:\n"
+            f"{_bullets(_alignment_data(w, 'it') + [w.north(), title])}")
+
+
+def _bulk_agency(w: _Words) -> bool:
+    return (w.sheets[0].get("template") or "standard") != "standard"
+
+
+def _bulk_files(w: _Words) -> str:
+    """A bulked sheet file's base drawings, each with the name it is attached under."""
+    return _and([f"{w.basefile} as {w.ref_name}"]
+                + [f"{r['file']} as {r['name']}" for r in w.D.get("references") or []])
+
+
+def _base_sheet_setup(w: _Words, explicit: bool) -> str:
+    """A sheet to lay out on a bulked sheet file's lettered model, in the words a real
+    sheet's task uses (``_real_sheet_setup``)."""
+    on = f", on {_real_border(w)}" if _bulk_agency(w) else ""
+    if not explicit:
+        return (f"Set up plan sheet {w.names[0]} for the {w.A} line: {w.size}{on}"
+                f"{w.turned_views()}.")
+    return (f"This sheet file has its base drawings attached ({_bulk_files(w)}) and {w.A}, "
+            f"which lives in {w.ref_name}, lettered in model space, but no sheet yet."
+            f"{w.lettered()} Set up plan sheet {w.names[0]}, {w.size}{on}, with one viewport at "
+            f"{w.scale}{w.turned()} showing all of {w.A}.")
+
+
+def _bulk_plan_sheet(w: _Words, explicit: bool) -> str:
+    """The whole plan sheet from a bulked sheet file's base drawings, in the words a real
+    sheet's task uses (``_real_plan_sheet``)."""
+    agency = _bulk_agency(w)
+    on = f", on {_real_border(w)}" if agency else ""
+    if not explicit:
+        return (f"Draft plan sheet {w.names[0]} for the {w.A} line from the base files{on}"
+                f"{w.turned_views()}"
+                + (f"; title block: {_real_title_vague(w)}." if agency else "."))
+    title = (f"Fill in the title block: {_real_title(w, False)}" if agency
+             else f"Fill in the title block: {w.title()}")
+    return (f"This sheet file has no sheet yet. Its base drawings are attached ({_bulk_files(w)}); "
+            f"{w.A} lives in {w.ref_name}, so reach it as {w.ref_name}:{w.A}. Draft plan sheet "
+            f"{w.names[0]} for it: {w.size}{on}, with one viewport at {w.scale}{w.turned()} "
+            f"showing all of {w.A}.{w.reading(stated=True)}\n"
+            f"{_bullets(_alignment_data(w, 'it') + [w.north(), title])}")
+
+
+def _base_attach_reference(w: _Words, explicit: bool) -> str:
+    """A bulked sheet's base drawings to attach again (``_real_attach_reference``), each
+    under the name the office attaches it as, in the order it attaches them."""
+    refs = w.D.get("references") or []
+    design = f"{w.basefile} as {w.ref_name}"
+    each = ([f"{r['file']} as {r['name']}" for r in refs if not r.get("after_design")] + [design]
+            + [f"{r['file']} as {r['name']}" for r in refs if r.get("after_design")])
+    if not explicit:
+        return f"Attach the base files {_and(each)} to sheet {w.names[0]}."
+    return (f"Sheet {w.names[0]} is drawn, border, notes and all, but its viewport shows "
+            f"nothing: the base drawings beside it are not attached. Attach {_and(each)}, in "
+            f"model space at their own coordinates. {w.A} lives in {w.ref_name}.")
+
+
+def _base_draw_alignment(w: _Words, explicit: bool) -> str:
+    """One line to draw in a bulked design file, in the words a real one's task uses
+    (``_real_draw_alignment``)."""
+    if not explicit:
+        return f"Draw the {w.A} line in this alignment file."
+    return (f"This is {w.D.get('design_file')}, the design file of the {w.P['name']} project. "
+            f"{w.A} is in its design but is not drawn yet. {w.linework()}, right on the design "
+            f"geometry. The layers exist; draw nothing else.")
+
+
+# -- a bulked sheet's construction callouts (types.TRAIN_TASK_TYPES, tasks.bulk)
+
+
+def _base_notes(w: _Words, explicit: bool) -> str:
+    notes = w.D["callouts"]
+    n = len(notes)
+    if not explicit:
+        return (f"Add these construction notes to sheet {w.names[0]} as callouts, each pointing "
+                f"at the place given:\n{_note_list(w)}")
+    style = w.D.get("callout_style") or {}
+    count = _LINE_COUNTS.get(n, str(n)) if n > 1 else "one"
+    return (f"{_base_context(w)}\n{count[0].upper()}{count[1:]} construction "
+            f"callout{'s are' if n > 1 else ' is'} still to go on. Place each one on sheet "
+            f"{w.names[0]}, in sheet space, as a callout on {style.get('layer')}: the note in "
+            f"{float(style.get('height') or notes[0]['height']):.2f} in text, and a leader whose "
+            f"tip lands on the point given as a station and offset on {w.A} (right is to the "
+            f"right looking up-station). Aim the leader at that station and offset through the "
+            f"line (place_callout with target_anchor and the line's name, {w.ref_name}:{w.A}), "
+            f"not at a point worked out by hand, and keep the note clear of the sheet's "
+            f"lettering. Everything else on the sheet is done; keep it. The notes:\n"
+            f"{_note_list(w)}")
+
+
 # -- real plan sheets: the whole job (types.REAL_JOB_TYPES, the d1-real-hard set)
 
 
@@ -993,6 +1129,14 @@ PROMPTS: Dict[str, Callable[[_Words, bool], str]] = {
     "base-stationing": _base_stationing,
     "base-bearings": _base_bearings,
     "base-callouts": _base_callouts,
+    "base-notes": _base_notes,
+    "base-alignment-data": _base_alignment_data,
+    "base-curve-table": _base_curve_table,
+    "base-title-block": _base_title_block,
+    "base-annotate-sheet": _base_annotate_sheet,
+    "base-sheet-setup": _base_sheet_setup,
+    "base-attach-reference": _base_attach_reference,
+    "base-draw-alignment": _base_draw_alignment,
     "real-stationing": _real_stationing,
     "real-bearings": _real_bearings,
     "real-callouts": _real_callouts,

@@ -380,6 +380,80 @@ In the order I would build it. No tool definition changes, so the pin stands.
 7. **A mix the trainer is held to** (`--mix`): shares by source and type, every eval type present, real
    and bulk sheets at least half.
 
+**Built 2026-12-01** (Robert: "start building out the data as much as possible"). All of it is on main
+(committed that night); nothing was spent and nothing touches the pin or a published row.
+
+- *Item 1, the notes phase.* `trajectories.grounded` drafts a sheet's construction callouts (`_notes`,
+  `COVERED` now holds every phase). Each note is placed by `place_callout` in sheet space, aimed by
+  `target_anchor` (station and offset) through the referenced line (`AA01:A`), never at a point worked out
+  by hand. The text is first set at the point's own station, further off the line on the point's side, where
+  `station_to_xy` says that falls on the paper. The drafter reads the sheet's head for the viewport's frame,
+  reads once the lettering the sheet shows from the model round the notes, matches the size of a callout
+  the sheet already carries, sets every note, reads each back for its text's box and its leader's tip, and
+  searches the paper under the text and round the leader. A note stays when its text is inside the frame
+  and off all lettering and its leader runs through none; plain linework it may cross (Robert, 2026-10-12).
+  One that does not stay is set again at the first place round its point that clears everything read so
+  far. On the 21 training sheets with the notes the notes session read off them (in its worktree, not in
+  main): 20 make a valid task (PPM-142 starts at 30, not 0), and the drafter records 18 of the 20 at 100
+  with a clean audit, in 22 to 112 tool calls; PPM-134 and PPM-145 run out of clear places.
+- *Item 1, a training-only type on bulk sheets.* `base-notes` (`tasks.bulk.NOTES_TYPE`): a finished bulked
+  sheet that carries 6 to 14 callouts, placed where the verifier's own legibility finds them clear; a spread
+  of 3 to 8 is taken off and handed back as the task. Three sheets in four have a level of their own for
+  callouts, at 0.10, 0.12 or 0.14 in. The request is worded as a real sheet's is. Set `d1-train-notes`,
+  seeds 27000 to 27399: 400 tasks (no seed skipped), 395 recorded at 100 with a clean audit; the other
+  five have a note with no clear place round its point.
+- *Item 2, the other eight real types on bulk sheets.* Eight more training-only types (`tasks.bulk.MORE_TYPES`):
+  `base-alignment-data`, `base-curve-table`, `base-title-block` (an agency's border, the fields under the
+  border's own names, every field asked for stated in the request), `base-annotate-sheet` (the sheet blank),
+  `base-sheet-setup` and `base-plan-sheet` (no sheet yet; the hard type, now bulked on one sheet),
+  `base-attach-reference` (two to four base drawings) and `base-draw-alignment` (the task's own document is
+  the design file). Set `d1-train-bulk-jobs`, seeds 28000 to 29039, 130 seeds a type: 999 tasks, 914
+  recorded at 100.
+
+  | type | tasks | recorded |
+  |---|---|---|
+  | `base-alignment-data` | 129 | 115 |
+  | `base-curve-table` | 130 | 117 |
+  | `base-title-block` | 90 | 90 |
+  | `base-annotate-sheet` | 130 | 113 |
+  | `base-sheet-setup` | 130 | 130 |
+  | `base-plan-sheet` | 130 | 89 |
+  | `base-attach-reference` | 130 | 130 |
+  | `base-draw-alignment` | 130 | 130 |
+
+  The title block makes a task only on an agency's border (40 seeds keep the seeded one). What is not
+  recorded is a curve table with no clear corner (the drafter stops rather than guess). Two types are
+  under the 100 the checks below ask for: the plan sheet (89) and the title block (90); more seeds would
+  close both. Not built: the FDOT border on bulk sheets (Caltrans and Federal Lands only), and "lines
+  named as each agency's CADD manual names them" beyond what the dial already draws.
+- *Item 3, two or three wordings a step.* `grounded.WORDINGS`: 105 of the drafter's stock sentences each
+  have two to four other wordings, and `solve` says each step one way by dice of the task's own
+  (`reworded`); no wording carries a number, and no sum is touched. Applied to the 50,167 assistant turns of
+  the existing vague conversations, distinct turns (names and numbers masked) go from 6.7% to 19.2% (21.0%
+  past the first turn, which the openings of 2026-11-30 vary). Short of the 25% target: the long
+  comparison sentences of the clearing step are still said one way.
+  *The dice are the task's, not the request's.* Every set was recorded again with the wordings that evening
+  (`results/grounded-3`, eleven sets before the Mac was restarted at 22:40): 5,658 conversations, 18.1% of
+  69,527 turns distinct, and one opening in 968 of them (17.1%), half of `d1-train-breaks`. The dice came
+  from the request's text, and a vague request is the same words for every sheet of its type ("Station
+  ALIGN-1."). They now take the task's id too (`_voice(text, salt)`; words only, nothing a call sends), the
+  openings are sixteen, and every set was recorded a second time (`chain-2026-12-01-b.sh`). On the same
+  eleven sets, with the same tasks kept: 20.0% of the turns distinct (13,938 of 69,527), and the commonest
+  opening in 6.9% of the conversations (389 of 5,658; the sixteen run from 319 to 389). The commonest turn
+  of all is the wordless one that hands the drawing in (2,817, 4.1%).
+- *The sets against the pin's recordings.* Recorded on main, the eight seeded sets keep what they kept at
+  the pin but for five tasks (`d1-train-hard` 290 of 297, 294 at the pin; `d1-train-twist-widths` 290 of
+  293, 291): the drafter of 2026-11-25 stops on a layout of several sheets where two short tangents'
+  bearings stand closer than their lettering is long. Not today's change.
+- *Tools for the above.* `scripts/record_seeded_set.py` draws a set and records it in one pass;
+  `grounded.record(..., workers=N)` and `ROADDRAFT_WORKERS` share a set among processes;
+  `ROADDRAFT_TASK_CACHE` keeps drawn bulked sheets (half a minute each) so that recording again does not
+  draw them again. All off by default.
+- *Not done.* The sign tags and work-item bubbles on the training sheets (about 45, not entered); the whole
+  jobs with notes on real sheets; the 21 sheets' callout tasks in `d1-train-real` (waits on the notes
+  session's data coming into main); faulted copies of the new sets; items 4 and 5 (PC nights, need the new
+  pin); `d1-real-held`; the lean copy and the mix (built in other sessions' branches, not merged).
+
 Done when, all free:
 
 | check | target |

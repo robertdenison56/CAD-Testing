@@ -235,7 +235,8 @@ def test_the_training_sets_share_nothing_with_any_eval_set():
     assert tasksets.TRAIN_NAMES == ("d1-train", "d1-train-hard", "d1-train-twist",
                                     "d1-train-crowd", "d1-train-revise",
                                     "d1-train-twist-widths", "d1-train-revise-base",
-                                    "d1-train-breaks", "d1-train-bulk")
+                                    "d1-train-breaks", "d1-train-bulk", "d1-train-notes",
+                                    "d1-train-bulk-jobs")
     train, hard, *_rest = (tasksets.load(n) for n in tasksets.TRAIN_NAMES)
     assert [t["seed"] for t in train["tasks"]] == list(tasksets.TRAIN_SEEDS)
     kept = [s for s in tasksets.TRAIN_HARD_SEEDS if s not in hard["skipped_seeds"]]
@@ -515,5 +516,7 @@ def test_the_training_manifests_are_on_the_current_spec_and_rebuild_to_their_ids
         m = tasksets.load(name)
         assert m["generator_version"] == GENERATOR_VERSION, name
         assert m["spec_hash"] == spec_hash(DRAFTING_SPEC_V1), name
-        for entry in m["tasks"][:6] + m["tasks"][-2:]:
+        # (a bulked sheet takes half a minute to draw: the two sets of 2026-12-01 give three)
+        few = name in ("d1-train-notes", "d1-train-bulk-jobs")
+        for entry in (m["tasks"][:2] + m["tasks"][-1:] if few else m["tasks"][:6] + m["tasks"][-2:]):
             assert tasksets.task_from_entry(entry).task_id == entry["task_id"]

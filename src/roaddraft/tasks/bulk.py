@@ -85,11 +85,37 @@ from typing import Dict, List, Optional, Sequence, Tuple
 from roaddraft.core.geometry import ViewportTransform
 from roaddraft.design.horizontal import Alignment
 from roaddraft.tasks.brief import Task
-from roaddraft.tasks.types import BASE_LETTER_TYPES
+from roaddraft.tasks.types import BASE_LETTER_TYPES, task_type
 
 BULK_VERSION = "bulk-v3"
 #: the types the dial fits: one piece of a referenced line's lettering on a finished sheet
 BULK_TYPES = BASE_LETTER_TYPES
+#: the construction notes of a finished sheet (2026-12-01, FIX_PLAN.md Stage 3 item 1)
+NOTES_TYPE = "base-notes"
+#: the types the dial fits beside those three.  A tuple of its own, so that ``BULK_TYPES``,
+#: and with it the cycle and the ids of ``d1-train-bulk``, stay as they were
+MORE_TYPES: Tuple[str, ...] = (NOTES_TYPE,)
+#: ... and the rest of a line's lettering jobs (FIX_PLAN.md Stage 3 item 2): all of its
+#: alignment data at once, and its curve data table alone
+MORE_TYPES += ("base-alignment-data", "base-curve-table")
+#: ... and its title block, on an agency's border
+TITLE_TYPE = "base-title-block"
+MORE_TYPES += (TITLE_TYPE,)
+#: ... and the sheet handed over blank, to annotate from scratch: the size is in its base
+#: files, and its paper carries nothing (so its state comes whole)
+BLANK_TYPES: Tuple[str, ...] = ("base-annotate-sheet",)
+MORE_TYPES += BLANK_TYPES
+#: ... and the sheet file with no sheet yet: the sheet to lay out on the lettered model, and
+#: the whole plan sheet from the base files (``scratched``)
+SCRATCH_TYPES: Tuple[str, ...] = ("base-sheet-setup", "base-plan-sheet")
+MORE_TYPES += SCRATCH_TYPES
+#: ... and the finished sheet whose base drawings are to be attached again
+ATTACH_TYPE = "base-attach-reference"
+MORE_TYPES += (ATTACH_TYPE,)
+#: ... and the design file itself, one of its lines to draw: no sheet at all (``scratched``)
+DRAW_TYPE = "base-draw-alignment"
+MORE_TYPES += (DRAW_TYPE,)
+SCRATCH_TYPES += (DRAW_TYPE,)
 #: paper kept clear each side of the line for its lettering (a curve point's label, the
 #: longest the bulked types letter, reaches about an inch and a half off it)
 CLEAR_IN = 2.0
@@ -272,9 +298,9 @@ def names(seed: int, route: str = "") -> dict:
 
 def fits(ttype, n_sheets: int, equations: bool = False) -> Optional[str]:
     """Why the dial cannot bulk a task of this type and layout, or None."""
-    if ttype.name not in BULK_TYPES:
+    if ttype.name not in BULK_TYPES + MORE_TYPES:
         return (f"a {ttype.name} task is not bulked: the bulk dial fits "
-                f"{', '.join(BULK_TYPES)}")
+                f"{', '.join(BULK_TYPES + MORE_TYPES)}")
     if n_sheets != 1:
         return "a bulked task is laid out on one sheet"
     if equations:
@@ -1102,6 +1128,247 @@ def _detail(rng, x, y, w, h, title: str) -> List[tuple]:
     return out
 
 
+
+# ----------------------------------------------------------------- construction notes
+
+#: the level a sheet's callouts are drawn on, as offices name it, with the description the
+#: layer list gives it; one sheet in four has no level of its own for them, and they go on
+#: the office's level for layout notes
+_CALLOUT_LAYERS = (("S-ANNO-CALL", "Callouts"), ("sht_CALLOUT", "Callouts and leaders"),
+                   ("anno_CALLOUT", "Callouts"), ("C-ANNO-NOTE", "Callouts: construction notes"))
+#: the heights a sheet letters its callouts at, one a sheet (the Caltrans sheets: 0.14 in)
+_NOTE_HEIGHTS = (0.10, 0.10, 0.12, 0.14)
+#: the callouts a bulked sheet carries, and how many of them a task takes off it and hands
+#: back (``tasks.real_callouts``: three at least, twelve at most)
+NOTE_COUNT = (6, 15)
+TASK_NOTES = (3, 9)
+#: where a callout's text is tried, in order: how far along the line from its point (paper
+#: inches, ahead positive), how far out square off the line, and whether on the point's own
+#: side of the line or across it
+NOTE_PLACES = ((0, 1.5, True), (0, 2.5, True), (0, 1.5, False), (0, 2.5, False),
+               (1, 2, True), (-1, 2, True), (1, 2, False), (-1, 2, False),
+               (0, 3.5, True), (0, 3.5, False),
+               (2, 3, True), (-2, 3, True), (2, 3, False), (-2, 3, False))
+#: paper kept between a note and the viewport's frame, and between two notes' points
+NOTE_EDGE_IN = 0.4
+NOTE_APART_IN = 0.3
+_NOTE_ACTS = ("REMOVE", "RELOCATE", "ADJUST", "CONSTRUCT", "INSTALL", "PROTECT", "SALVAGE",
+              "ABANDON", "RESET", "RECONSTRUCT")
+_NOTE_THINGS = ("AC DIKE (TYPE A)", "AC DIKE (TYPE E)", "MBGR", "CONCRETE BARRIER (TYPE 60)",
+                "TEMPORARY RAILING (TYPE K)", "18\" CMP", "24\" RCP", "DRAINAGE INLET (TYPE G1)",
+                "MINOR CONCRETE (CURB)", "THERMOPLASTIC TRAFFIC STRIPE", "PAINTED TRAFFIC STRIPE",
+                "ROADSIDE SIGN", "FENCE (TYPE BW)", "CHAIN LINK FENCE", "TREE", "MAILBOX",
+                "UTILITY POLE", "MANHOLE", "PULL BOX", "OVERSIDE DRAIN", "ROCK SLOPE PROTECTION",
+                "DRIVEWAY", "GUARD RAILING", "DELINEATOR", "PAVEMENT MARKER", "CULVERT HEADWALL",
+                "CATTLE GUARD", "GATE")
+_NOTE_LIMITS = ("BEGIN", "END", "Beg", "End")
+_NOTE_RUNS = ("AC DIKE (TYPE A)", "MBGR", "TEMPORARY RAILING (TYPE K)", "CONCRETE BARRIER",
+              "COLD PLANE", "HMA OVERLAY", "SHOULDER BACKING", "FENCE (TYPE BW)",
+              "ROCK SLOPE PROTECTION", "GRINDING")
+_NOTE_PLAIN = ("CONFORM TO EXIST PAVEMENT", "SAWCUT EXIST PAVEMENT", "MATCH EXIST EP",
+               "LIMIT OF WORK", "DRIVEWAY ACCESS", "TYPE III BARRICADE", "DRAINAGE SYSTEM",
+               "EXIST R/W", "TEMPORARY CRASH CUSHION", "STAGING AREA", "ESA FENCE", "DAYLIGHT")
+_NOTE_TAILS = ("(SEE NOTE {n})", "({n} TOTAL)", "(SEE DRAINAGE PLAN)", "(BY OTHERS)",
+               "(STAGE {n})", "(SEE DETAIL {L})", "(TYP)", "(PROTECT IN PLACE)",
+               "SEE SHEET {S}", "(SEE STD PLAN A{nn})")
+
+
+def _note_content(rng: random.Random) -> str:
+    """What one construction note reads: one to three lines, as a layout sheet letters them."""
+    pick = rng.random()
+    if pick < 0.5:
+        head = f"{rng.choice(_NOTE_ACTS)} {rng.choice(_NOTE_THINGS)}"
+    elif pick < 0.75:
+        head = f"{rng.choice(_NOTE_LIMITS)} {rng.choice(_NOTE_RUNS)}"
+    else:
+        head = rng.choice(_NOTE_PLAIN)
+    lines = [head]
+    if len(head) > 22 and " " in head[8:]:  # a long note is broken near its middle
+        cuts = [i for i, ch in enumerate(head) if ch == " " and i >= 6]
+        cut = min(cuts, key=lambda i: abs(i - len(head) / 2.0))
+        lines = [head[:cut], head[cut + 1:]]
+    if rng.random() < 0.45:
+        lines.append(rng.choice(_NOTE_TAILS).format(
+            n=rng.randrange(1, 9), nn=rng.randrange(10, 100), L=rng.choice("ABCDEFG"),
+            S=f"{rng.choice(('D', 'DD', 'C', 'X', 'SC'))}-{rng.randrange(1, 30)}"))
+    return "\n".join(lines)
+
+
+def notes(seed: int, align: Alignment, viewport: dict, blocked: Sequence[Sequence[float]],
+          half_width: float, reference: str, labels_layer: str) -> dict:
+    """The construction callouts a bulked sheet carries, before any is placed: ``{rows,
+    layer, height}``.  ``rows`` are deliverable callout rows (``tasks.real_callouts.note_rows``)
+    in station order, each pointing at a station and offset on the line that the sheet's
+    view shows, off its title block and apart from the others' points; ``layer`` is the
+    sheet's own level for callouts, ``(name, description)``, or None where it has none and
+    they go on ``labels_layer``.  ``position`` is where the note stands on the paper, set by
+    ``furnished`` once the sheet's furniture is down.  On a stream of its own."""
+    rng = random.Random(f"bulk:{int(seed)}:notes")
+    fpi = float(viewport["feet_per_inch"])
+    view = ViewportTransform(viewport["center_paper"], viewport["model_center"], fpi,
+                             viewport.get("rotation_deg", 0.0))
+    (cx, cy), w, h = viewport["center_paper"], viewport["width_in"], viewport["height_in"]
+    frame = (cx - w / 2.0 + NOTE_EDGE_IN, cy - h / 2.0 + NOTE_EDGE_IN,
+             cx + w / 2.0 - NOTE_EDGE_IN, cy + h / 2.0 - NOTE_EDGE_IN)
+    layer = rng.choice(_CALLOUT_LAYERS) if rng.random() < 0.75 else None
+    height = rng.choice(_NOTE_HEIGHTS)
+    st = align.stations()
+    shoulder = half_width + rng.choice((4.0, 8.0, 10.0))
+    want = rng.randrange(*NOTE_COUNT)
+    points: List[tuple] = []
+    rows: List[dict] = []
+    for _try in range(want * 12):
+        if len(rows) >= want:
+            break
+        d = _r(rng.uniform(20.0, align.length - 20.0))
+        pick = rng.random()
+        if pick < 0.1:
+            off = 0.0
+        elif pick < 0.35:
+            off = half_width * rng.choice((-1, 1))
+        elif pick < 0.5:
+            off = shoulder * rng.choice((-1, 1))
+        else:
+            off = _r(rng.uniform(half_width + 3.0, 70.0), 1) * rng.choice((-1, 1))
+        off = _r(off, 1)
+        raw = _r(align.begin_station + d)
+        tip = view.to_paper(align.station_to_xy(raw, off)[0])
+        if not (frame[0] <= tip[0] <= frame[2] and frame[1] <= tip[1] <= frame[3]):
+            continue
+        if any(b[0] - 0.2 <= tip[0] <= b[2] + 0.2 and b[1] - 0.2 <= tip[1] <= b[3] + 0.2
+               for b in blocked):
+            continue
+        if any(math.dist(tip, other) < NOTE_APART_IN for other in points):
+            continue
+        content = _note_content(rng)
+        if any(row["content"] == content for row in rows):
+            continue  # a note said twice on a sheet could be answered at either point
+        points.append(tip)
+        rows.append({"content": content, "reference": reference, "alignment": align.name,
+                     "station": raw, "station_text": st.format(raw), "offset": off,
+                     "position": [_r(tip[0] + 1.0, 3), _r(tip[1] + 1.0, 3)],
+                     "height": height, "arrow": rng.random() < 0.6,
+                     "layer": layer[0] if layer else labels_layer})
+    rows.sort(key=lambda row: (row["station"], row["offset"]))
+    for n, row in enumerate(rows, start=1):
+        row["ref"] = f"N-{n}"
+    return {"rows": rows, "layer": layer, "height": height}
+
+
+def _note_shape(tip: Sequence[float], position: Sequence[float], content: str,
+                height: float) -> tuple:
+    """A callout as the engine draws it (``commands.handlers.place_callout``): the text's
+    footprint and its leader's two strokes, the text reading away from its point."""
+    from roaddraft.verify.legibility import text_quad
+    from_left = tip[0] <= position[0]
+    landing = 2.5 * height
+    elbow = [position[0] - landing, position[1]] if from_left else [position[0] + landing,
+                                                                    position[1]]
+    quad = text_quad(position, content, height, 0.0, "left" if from_left else "right", "middle")
+    return quad, [(list(tip), elbow), (elbow, list(position))]
+
+
+def _with_notes(task: Task, session, seed: int) -> Task:
+    """``task`` (a ``NOTES_TYPE`` one) with its sheet's callouts set: every one that finds a
+    legible place is put on the paper of ``session``'s document, a spread of them is then
+    taken off again and handed back as the task's notes, and the brief and the truth are
+    drawn again for those (a task of its own id).  A note stands where the verifier's own
+    legibility finds it clear (``verify.legibility``): its text off every piece of lettering
+    the sheet shows and inside the view's frame, its leader through none, and no leader
+    through it.  Raises ``ValueError`` when fewer than three can be set."""
+    import dataclasses
+    from roaddraft.tasks.brief import compute_task_id
+    from roaddraft.tasks.ground_truth import compute_ground_truth
+    from roaddraft.tasks.prompts import render_prompts
+    from roaddraft.tasks.real_callouts import MIN_NOTES
+    from roaddraft.tasks.spec_v1 import DRAFTING_SPEC_V1
+    from roaddraft.verify.context import Context
+    from roaddraft.verify.legibility import (OVERLAP_EPS_IN, crosses, overlap_depth,
+                                             reference_items, sheet_items)
+    rng = random.Random(f"bulk:{int(seed)}:notes-set")
+    b0 = task.brief
+    D0 = b0.deliverable
+    style = D0["callout_style"]
+    name = D0["sheets"][0]["name"]
+    align = Alignment.from_dict(b0.design["alignments"][b0.alignment_name])
+    sheet = session.doc.sheet_by_ref(name)
+    vp = sheet.viewports[0]
+    fpi = float(vp.feet_per_inch)
+    view = vp.transform()
+    box = vp.paper_bbox()
+    frame = (box[0] + NOTE_EDGE_IN, box[1] + NOTE_EDGE_IN, box[2] - NOTE_EDGE_IN,
+             box[3] - NOTE_EDGE_IN)
+    if style.get("own"):
+        _ok(session.execute("create_layer", {
+            "name": style["layer"], "color": "black", "linetype": "continuous",
+            "lineweight_mm": 0.25, "description": style["description"]}), "the callout layer")
+    ctx = Context.build(session.doc, task.truth, DRAFTING_SPEC_V1)
+    sv = ctx.sheets[0]
+    quads = [it.quad for it in sheet_items(ctx, sv) + reference_items(ctx, sv)]
+    strokes: List[tuple] = []
+    set_rows: List[dict] = []
+    for row in D0["callouts"]:
+        raw, off = float(row["station"]), float(row["offset"])
+        tip = view.to_paper(align.station_to_xy(raw, off)[0])
+        side = -1.0 if off < 0 else 1.0
+        for shift, out, same in NOTE_PLACES:
+            at = raw + shift * fpi
+            if not (align.begin_station + 1.0 <= at <= align.begin_station + align.length - 1.0):
+                continue
+            far = side * (abs(off) + out * fpi) if same else -side * out * fpi
+            position = [_r(v, 3) for v in view.to_paper(align.station_to_xy(at, far)[0])]
+            quad, leader = _note_shape(tip, position, row["content"], float(row["height"]))
+            xs, ys = [q[0] for q in quad], [q[1] for q in quad]
+            if min(xs) < frame[0] or min(ys) < frame[1] or max(xs) > frame[2] or max(ys) > frame[3]:
+                continue
+            if any(overlap_depth(quad, other) > OVERLAP_EPS_IN for other in quads):
+                continue
+            if any(crosses(a, c, other) for a, c in leader for other in quads):
+                continue
+            if any(crosses(a, c, quad) for a, c in strokes):
+                continue
+            quads.append(quad)
+            strokes.extend(leader)
+            set_rows.append(dict(row, position=position))
+            break
+    if len(set_rows) < MIN_NOTES:
+        raise ValueError(f"seed {seed}: {len(set_rows)} callouts find a legible place on its "
+                         f"sheet (fewer than {MIN_NOTES})")
+    ids: Dict[str, List[str]] = {}
+    for row in set_rows:
+        made = _ok(session.execute("place_callout", {
+            "space": name, "alignment": f"{row['reference']}:{row['alignment']}",
+            "target_anchor": {"station": row["station_text"], "offset": row["offset"]},
+            "position": list(row["position"]), "content": row["content"],
+            "height": row["height"], "arrow": bool(row["arrow"]), "layer": row["layer"]}),
+            f"callout {row['ref']}")
+        ids[row["ref"]] = list(made["created"])
+    # a spread of them is the task's; the rest stay on the sheet as given
+    count = min(len(set_rows), rng.randrange(*TASK_NOTES))
+    if count >= len(set_rows):
+        picks = list(range(len(set_rows)))
+    else:
+        picks = sorted({round(i * (len(set_rows) - 1) / (count - 1)) for i in range(count)})
+    asked = [set_rows[i] for i in picks]
+    _ok(session.execute("delete_entities", {"ids": [i for row in asked for i in ids[row["ref"]]]}),
+        "taking the task's callouts off")
+    D = copy.deepcopy(D0)
+    D["callouts"] = [dict(row, ref=f"N-{n}") for n, row in enumerate(asked, start=1)]
+    D["callout_style"] = dict(style, kept=len(set_rows) - len(asked))
+    payload = {"generator_version": b0.generator_version, "spec_hash": b0.spec_hash,
+               "project": b0.project, "design": b0.design, "deliverable": D}
+    brief = dataclasses.replace(b0, task_id=compute_task_id(b0.seed, b0.level, payload),
+                                deliverable=D, instructions="", prompts={})
+    brief.prompts = render_prompts(brief)
+    brief.instructions = brief.prompts["explicit"] + b0.instructions[len(b0.prompts["explicit"]):]
+    files = copy.deepcopy(task.files)
+    for content in [session.doc.meta] + [f.get("meta") or {} for f in files.values()]:
+        if "task_id" in content:
+            content["task_id"] = brief.task_id
+    return Task(brief=brief, truth=compute_ground_truth(brief), baseline=session.doc.to_dict(),
+                files=files)
+
+
 def furnished(task: Task, seed: int) -> Task:
     """``task`` with the paper's furniture on its starting sheet, the truth told
     what was handed over, and the three things a bulked task must be checked:
@@ -1128,6 +1395,16 @@ def furnished(task: Task, seed: int) -> Task:
     # an agency border's title block floats over the plan: the furniture keeps off it
     taken += _border(sheet.title_block_template, sheet.width_in, sheet.height_in,
                      {"height_in": vp.height_in})["blocked"]
+    if "table" in task_type(D["task_type"]).asks and sh.get("curves"):
+        # the curve data table is the task's to place: the furniture keeps off where the
+        # reference puts it and off the corners of the view's frame a drafter tries first
+        from roaddraft.tasks.generator import _table_size
+        tw, th = _table_size(align, sh["curves"], D["curve_table_columns"],
+                             D["text_heights"]["sheet_table_in"])
+        x, y = sh["curve_table_position"]
+        f = vp.paper_bbox()
+        taken += [(x, y - th, x + tw, y), (f[0], f[3] - th - 0.5, f[0] + tw + 0.5, f[3]),
+                  (f[0], f[1], f[0] + tw + 0.5, f[1] + th + 0.5)]
     paper = _Paper(sheet.usable_area(), vp.paper_bbox(), vp.transform(), line, fpi, taken)
     st = align.stations()
     made: List[str] = []
@@ -1141,10 +1418,13 @@ def furnished(task: Task, seed: int) -> Task:
         blocks.append({"kind": kind, "box": [x, y, _r(x + w, 3), _r(y + h, 3)]})
 
     target = rng.randrange(*PAPER_TARGET)
+    #: a sheet handed over blank carries no furniture
+    blank = D["task_type"] in BLANK_TYPES
     # -- the margins first: a revision strip up each free one
     ua = sheet.usable_area()
     frame = vp.paper_bbox()
-    for x0, x1 in ((ua[0] + 0.1, frame[0] - GAP_IN), (frame[2] + GAP_IN, ua[2] - 0.1)):
+    for x0, x1 in (() if blank else ((ua[0] + 0.1, frame[0] - GAP_IN),
+                                    (frame[2] + GAP_IN, ua[2] - 0.1))):
         w = _r(min(0.9, x1 - x0), 3)
         if w < 0.6 or rng.random() < 0.25:
             continue
@@ -1160,7 +1440,7 @@ def furnished(task: Task, seed: int) -> Task:
     details = rng.sample(("TYPICAL SECTION", "DETAIL A", "SECTION A-A", "DIKE DETAIL"), 2)
     headers = rng.sample(("NOTES:", "GENERAL NOTES:", "CONSTRUCTION NOTES:"), 3)
     schedules = rng.sample(_SCHEDULES, len(_SCHEDULES))
-    for kind in kinds:
+    for kind in ([] if blank else kinds):
         if len(made) >= target:
             break
         for _try in range(4):  # a block that does not fit is tried smaller
@@ -1189,10 +1469,18 @@ def furnished(task: Task, seed: int) -> Task:
             put(kind, x, y, w, h, entities)
             break
     size = len(json.dumps(session.query("get_sheet_state", {"sheet": name}), ensure_ascii=False))
-    if size < STATE_FLOOR:
+    if size < STATE_FLOOR and not blank:
         raise ValueError(f"seed {seed}: its sheet has room for {len(made)} entities of furniture, "
                          f"a state of {size:,} characters, under the {STATE_FLOOR:,} a bulked "
                          "sheet carries")
+    if D.get("task_type") == ATTACH_TYPE:
+        # the sheet was finished with its base drawings attached; they come off for the task
+        for ref_name in [r.name for r in session.doc.references.values()]:
+            _ok(session.execute("detach_reference", {"name": ref_name}), f"detaching {ref_name}")
+    if D.get("task_type") == NOTES_TYPE:
+        # the sheet's callouts go down once the furniture has, and a spread of them is
+        # taken off again for the task (a task of its own id)
+        task = _with_notes(task, session, seed)
     truth = copy.deepcopy(task.truth)
     given = sorted(set(session.doc.model_entities) | set(sheet.entities))
     for tsh in truth.sheets:  # legibility judges new work against what was handed over
@@ -1214,6 +1502,44 @@ def furnished(task: Task, seed: int) -> Task:
     score = verify(start.doc, out.truth).effective_score
     if abs(score - 100.0) > 1e-9:
         raise ValueError(f"seed {seed}: the reference scores {score} on the bulked sheet, not 100")
+    return out
+
+
+def scratched(task: Task, seed: int) -> Task:
+    """A bulked task whose sheet is the drafter's to make (``SCRATCH_TYPES``): there is no
+    paper to furnish, so the size is all in the base files.  The truth is told what was
+    handed over; where the task letters the line, the labels' poses are chosen on the
+    sheet as the reference lays it out, clear of the base files' text (``choose_poses``,
+    a task of its own id); and the two things such a task must be are checked: the start
+    scores 0 and the reference 100.  Raises ``ValueError`` when the seed's does not."""
+    from roaddraft.tasks.crowd import choose_poses
+    from roaddraft.tasks.reference import phase_commands, reference_solution, session_for_task
+    from roaddraft.verify import verify
+    start = session_for_task(task)
+    given = sorted(start.doc.model_entities)
+    truth = copy.deepcopy(task.truth)
+    for tsh in truth.sheets:
+        tsh["given_entities"] = given
+    out = Task(brief=task.brief, truth=truth, baseline=task.baseline,
+               files=copy.deepcopy(task.files))
+    asked = task_type(task.brief.deliverable["task_type"]).solution_phases()
+    if any(p in asked for p in ("stationing", "bearings", "callouts")):
+        laid = session_for_task(out)
+        for name, params in phase_commands(out, ["sheet"]):
+            _ok(laid.execute(name, params), f"laying the sheet out: {name}")
+        poses = choose_poses(Task(brief=out.brief, truth=out.truth, baseline=laid.doc.to_dict(),
+                                  files=out.files))
+        if poses:
+            out = _posed(out, poses, given)
+    start = session_for_task(out)
+    score = verify(start.doc, out.truth).effective_score
+    if abs(score) > 1e-9:
+        raise ValueError(f"seed {seed}: the bulked sheet file starts at {score}, not 0")
+    reference_solution(out, start)
+    score = verify(start.doc, out.truth).effective_score
+    if abs(score - 100.0) > 1e-9:
+        raise ValueError(f"seed {seed}: the reference scores {score} on the bulked sheet file, "
+                         "not 100")
     return out
 
 
@@ -1260,6 +1586,7 @@ def describe(task: Task) -> dict:
             "files": files, "layers": len(session.doc.layers)}
 
 
-__all__ = ["BULK_VERSION", "BULK_TYPES", "CLEAR_IN", "CORRIDOR_IN", "NEAR_IN", "LETTERING_IN",
-           "STATE_FLOOR", "names", "fits", "borders", "border_fits", "border_fields",
-           "draw_survey", "draw_design", "furnished", "describe"]
+__all__ = ["BULK_VERSION", "BULK_TYPES", "MORE_TYPES", "NOTES_TYPE", "CLEAR_IN", "CORRIDOR_IN",
+           "NEAR_IN", "LETTERING_IN", "STATE_FLOOR", "names", "fits", "borders", "border_fits",
+           "border_fields", "draw_survey", "draw_design", "notes", "furnished", "scratched",
+           "describe", "TITLE_TYPE", "BLANK_TYPES", "SCRATCH_TYPES", "ATTACH_TYPE", "DRAW_TYPE"]

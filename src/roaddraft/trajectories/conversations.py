@@ -668,8 +668,8 @@ def convert_set(src: Path, taskset: str, out_file: Path, jobs: int = 1,
     paths = paths[:limit] if limit is not None else paths
     jobs_list = [(str(p), taskset, audit) + ((str(root),) if root else ()) for p in paths]
     if jobs > 1 and len(jobs_list) > 1:
-        from multiprocessing import get_context
-        with get_context("spawn").Pool(jobs) as pool:
+        from roaddraft.eval.pools import spawn_pool
+        with spawn_pool(jobs) as pool:
             examples = pool.map(_convert_job, jobs_list, chunksize=8)
     else:
         examples = [_convert_job(j) for j in jobs_list]

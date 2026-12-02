@@ -218,7 +218,7 @@ from roaddraft.tasks.types import PHASE_ORDER, task_type
 
 #: the phases the grounded drafter can do; a task needing any other is not covered yet
 COVERED = ("design", "layers", "linework", "edges", "stationing", "bearings", "callouts",
-           "widths", "reference", "sheet", "table", "north", "title")
+           "widths", "reference", "sheet", "table", "north", "title", "notes")
 #: the phases that letter the model, sized for the sheet that shows it
 MODEL_LETTERING = ("stationing", "bearings", "callouts")
 #: the phases drawn on the sheets themselves, in paper inches
@@ -296,7 +296,7 @@ _EQUATION = re.compile(rf"{_S} BK = {_S} AH")
 _LANES = re.compile(r"two (\d+(?:\.\d+)?)-ft lanes")
 _BASEFILE = re.compile(r"(\S+\.rdoc\.json)")
 #: the base files of a real sheet (``tasks.real``), each with the name the task gives it, if any
-_BASEFILES = re.compile(r"([\w()-]+\.rdraft)(?: as ([A-Z][A-Z0-9-]*))?")
+_BASEFILES = re.compile(r"([\w()-]+\.(?:rdraft|rdoc\.json))(?: as ([A-Z][A-Z0-9-]*))?")
 #: a base file named the Caltrans way: the project's number, then the file's own code (aa01)
 _FILE_CODE = re.compile(r"([a-z]{2}\d{2})\.rdraft$")
 _SCALE = r"1\" = \d+'"
@@ -3591,6 +3591,563 @@ def _widths(request: str, alignment: str, sheets: Sequence[str], state: Dict[str
     return {"carry": carry, "done": done, "dims": dims}
 
 
+# ------------------------------------------------------------ construction callouts
+
+#: a construction note the task hands over: where it points, then its lines, each indented
+_NOTE = re.compile(
+    rf"^- (?:(\d+(?:\.\d+)?) ft (right|left) of|on) (\S+) at ({_ST}):\n((?:    .*(?:\n|$))+)", re.M)
+#: the text height a task states for its notes
+_NOTE_HEIGHT = re.compile(r"notes? in (\d+(?:\.\d+)?) in text")
+#: where a note's text is first set: how far out square off the line from its point, in paper
+#: inches, and whether on the point's own side of the line (further out than the point, so
+#: the leader runs away from the line and its lettering) or across the line from it (then
+#: measured from the line itself).  The engine is asked where that falls on the paper.  The
+#: drafter's own to choose; every other note starts at the second, so that neighbours' texts
+#: do not stand in one row
+NOTE_PLACES = ((1.5, True), (2.5, True), (1.5, False), (2.5, False))
+#: where a note that must move is set again: so far across the paper and up it from its
+#: point (paper inches), the first of these that clears everything read so far
+NOTE_MOVES = ((1.5, 1), (-1.5, 1), (1.5, -1), (-1.5, -1), (2.5, 2), (-2.5, 2), (2.5, -2),
+              (-2.5, -2), (1, 3), (-1, 3), (1, -3), (-1, -3), (3.5, 1), (-3.5, 1), (3.5, -1),
+              (-3.5, -1), (2, 4), (-2, 4), (2, -4), (-2, -4), (4.5, 2), (-4.5, 2), (4.5, -2),
+              (-4.5, -2), (3, 5), (-3, 5), (3, -5), (-3, -5), (5.5, 1), (-5.5, 1), (5.5, -1),
+              (-5.5, -1), (1, 6), (-1, 6), (1, -6), (-1, -6))
+#: a callout's shoulder at its text, in text heights: the engine's own default
+#: (``place_callout``'s ``landing``)
+NOTE_SHOULDER = 2.5
+#: how far round the notes the lettering the sheet shows from the model is read, once, before
+#: a note goes down (paper inches): past the far end of any note it sets
+NOTE_REACH_IN = 10.0
+#: the rows it takes of that lettering at a time: each carries its corners, so forty stay
+#: well inside one answer
+NOTE_ROWS = 40
+#: the rows it asks for of what the paper holds round one note
+NOTE_FEW = 40
+#: how near its text a stroke of lettering counts as under it (paper inches): a letter's width
+NOTE_NEAR_IN = 0.1
+#: the tool calls it will spend on one sheet's notes before it stops rather than run the
+#: episode out (the harness allows 150 in all)
+NOTE_CALLS = 138
+_ORDINALS = ("first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth",
+             "ninth", "tenth", "eleventh", "twelfth")
+_COUNTS = ("one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
+           "eleven", "twelve")
+#: what counts as lettering on the paper: what legibility is judged between
+_LETTERING_TYPES = ("text", "table", "dimension", "blockref")
+
+
+def stated_notes(text: str) -> List[dict]:
+    """The construction notes a task hands over (``tasks.prompts._note_list``):
+    ``[{"line", "station", "offset", "content"}]``, a note to the left of its
+    line at a negative offset."""
+    notes = []
+    for dist, side, line, station, body in _NOTE.findall(text):
+        offset = float(dist) if dist else 0.0
+        notes.append({"line": line, "station": station,
+                      "offset": -offset if side == "left" else offset,
+                      "content": "\n".join(row[4:] for row in body.rstrip("\n").split("\n"))})
+    return notes
+
+
+def _side(offset: float) -> str:
+    return "left" if offset < 0 else "right"
+
+
+def _quad(box: Sequence[float]) -> List[List[float]]:
+    """A box on the paper as its four corners, counter-clockwise from the lower left."""
+    return [[box[0], box[1]], [box[2], box[1]], [box[2], box[3]], [box[0], box[3]]]
+
+
+def _corners(row: dict) -> List[List[float]]:
+    """The corners a row gives for its lettering on the paper, as written."""
+    return [[float(_n4(x)), float(_n4(y))] for x, y in row["paper_corners"]]
+
+
+def _on(box: Sequence[float], quad: Sequence[Sequence[float]]) -> bool:
+    """Whether a text taking ``box`` stands on lettering with the corners ``quad``.  Lettering
+    along a line at an angle is not its box: the corners are compared as they lie."""
+    from roaddraft.verify.legibility import OVERLAP_EPS_IN, overlap_depth
+    return overlap_depth(_quad(box), [list(c) for c in quad]) > OVERLAP_EPS_IN
+
+
+def _crossed(line: Sequence[Sequence[float]], quad: Sequence[Sequence[float]]) -> bool:
+    """Whether a leader (its point, its shoulder's start, its text) runs through lettering
+    with the corners ``quad``."""
+    from roaddraft.verify.legibility import crosses
+    return any(crosses(list(p), list(q), [list(c) for c in quad]) for p, q in zip(line, line[1:]))
+
+
+def _span_words(quad: Sequence[Sequence[float]]) -> str:
+    xs, ys = [c[0] for c in quad], [c[1] for c in quad]
+    return f"x {_n4(min(xs))} to {_n4(max(xs))}, y {_n4(min(ys))} to {_n4(max(ys))}"
+
+
+def _notes(request: str, name: str, lines: Sequence[str], layer_rows: Sequence[dict],
+           fallback_layer: str, sheet: Optional[dict],
+           lead: str) -> Generator[Turn, List[dict], dict]:
+    """The construction callouts of a sheet (the notes phase, FIX_PLAN.md Stage 3 item 1).
+
+    Each note the task gives is placed on the sheet by ``place_callout``, aimed at its
+    station and offset through the line it names, so the engine finds the point through the
+    viewport and no point is worked out by hand.  Where its text goes is the drafter's.  It
+    is first set at its point's own station, further off the line on the point's own side,
+    where the engine says that falls on the paper: the leader then runs square off the line
+    and away from its lettering.  The drafter reads once the lettering the sheet shows from
+    the model round the notes, sets every note, reads each back for the box its text takes
+    and where its tip landed, and searches the paper round each for what else is there.  A
+    note stays when its text is inside the viewport's frame and off every piece of lettering,
+    its leader crosses none, and no other note's leader crosses it; plain linework it may
+    cross.  One that does not is set again at the first place round its point that clears
+    everything read so far, worked out from the size its text was read back at.  Of two notes
+    set in the same turn that stand in each other's way the later one moves."""
+    notes = stated_notes(request)
+    if not notes:
+        raise NotCovered("the task hands over no construction notes")
+    if len(notes) > len(_ORDINALS):
+        raise NotCovered(f"{len(notes)} notes: more than a sheet's task hands over")
+    stated = _NOTE_HEIGHT.search(request)
+    height = float(stated.group(1)) if stated else None
+    full = {n.rsplit(":", 1)[-1]: n for n in lines}
+    for i, note in enumerate(notes):
+        if note["line"] not in full:
+            raise NotCovered(f"no alignment {note['line']} in the document or its references")
+        note["alignment"] = full[note["line"]]
+        note.update(k=i % 2 - 1, move=-1, ids=[], text=None, box=None, leader=None, at=None,
+                    tip=None, tried=[])
+    # the sheet's own level for callouts, by its description; else the office's level for
+    # layout notes
+    own_level = [row["name"] for row in layer_rows
+                 if str(row.get("description") or "").strip().lower().startswith("callout")]
+    level = own_level[0] if own_level else fallback_layer
+    level_words = (f"{level}, the sheet's own level for callouts" if own_level else
+                   f"{level}, the office's level for layout notes")
+    n = len(notes)
+    one = n == 1
+    each = "it" if one else "each"
+    through = _and(list(dict.fromkeys(note["alignment"] for note in notes)))
+    spent = 0
+
+    def ordinal(i: int) -> str:
+        return "the note" if one else f"the {_ORDINALS[i]} note"
+
+    def cap(words: str) -> str:
+        return words[:1].upper() + words[1:]
+
+    # -- the sheet: its scale, and the frame the notes are kept inside
+    opening = (f"The task hands over {'a construction note' if one else _COUNTS[n - 1] + ' construction notes'} "
+               f"for {name}. {cap(each)} goes on the sheet as a callout aimed at its station and "
+               f"offset through {through}, so the engine finds the point through the viewport "
+               f"and none is worked out by hand; a point left of its line takes a negative "
+               f"offset.")
+    if sheet is None:
+        calls = [_q("get_sheet_state", sheet=name)]
+        results = yield Turn((lead + " " if lead else "") + opening
+                             + f" Read {name} first, for the scale it shows the model at and "
+                             "the frame of its viewport: the notes are kept inside it.", calls)
+        _ok(results, calls, cut=("get_sheet_state",))
+        spent += 1
+        lead, opening = "", ""
+        sheet = _cut_sheet(results[0]) if results[0].get("truncated") else results[0]["sheet"]
+    if not sheet.get("viewports"):
+        raise NotCovered(f"{name} has no viewport to see the notes' points through")
+    view = sheet["viewports"][0]
+    fpi = float(view["feet_per_inch"])
+    (cx, cy), w, h = view["center_paper"], view["width_in"], view["height_in"]
+    m = MARGIN_IN
+    frame = (round(_r(cx) - _r(w) / 2.0, 3), round(_r(cy) - _r(h) / 2.0, 3),
+             round(_r(cx) + _r(w) / 2.0, 3), round(_r(cy) + _r(h) / 2.0, 3))
+    inner = (round(frame[0] + m, 3), round(frame[1] + m, 3),
+             round(frame[2] - m, 3), round(frame[3] - m, 3))
+    frame_words = (
+        (f"The answer for {name} was cut: the sheet carries more than one answer holds. Its "
+         f"head came whole, and the viewport is in it. " if sheet.get("cut") else "")
+        + f"{name} shows the model at {_n(fpi)} ft to the inch through a viewport {_n(w)} by "
+        f"{_n(h)} in, centred at x {_n(cx)}, y {_n(cy)}: its frame runs from x {_n(cx)} - "
+        f"{_n(w)} / 2 = {_n(frame[0])} to {_n(cx)} + {_n(w)} / 2 = {_n(frame[2])} and from y "
+        f"{_n(cy)} - {_n(h)} / 2 = {_n(frame[1])} to {_n(cy)} + {_n(h)} / 2 = {_n(frame[3])}. A "
+        f"note's text is kept a quarter inch inside it: x {_n(frame[0])} + {_n(m)} = "
+        f"{_n(inner[0])} to {_n(frame[2])} - {_n(m)} = {_n(inner[2])}, y {_n(frame[1])} + "
+        f"{_n(m)} = {_n(inner[1])} to {_n(frame[3])} - {_n(m)} = {_n(inner[3])}.")
+
+    def first_place(note: dict) -> tuple:
+        """Where the note is first tried: the words that work its offset out, and the query
+        that asks the engine where that falls on the paper."""
+        note["k"] += 1
+        if note["k"] >= len(NOTE_PLACES):
+            raise NotCovered(f"{name} shows no place square off the point at {note['station']}")
+        out, same = NOTE_PLACES[note["k"]]
+        feet = round(out * fpi, 3)
+        off = abs(note["offset"])
+        side = _side(note["offset"])
+        if same:
+            far = round(off + feet, 3)
+            signed = -far if side == "left" else far
+            words = (f"{_n(out)} in further out on its own side, {_n(out)} * {_n(fpi)} = "
+                     f"{_n(feet)} ft"
+                     + (f", {_n(off)} + {_n(feet)} = {_n(far)} ft {side} of the line"
+                        if off else f" {side} of the line"))
+        else:
+            other = "right" if side == "left" else "left"
+            signed = feet if other == "right" else -feet
+            words = (f"across the line, {_n(out)} in off it: {_n(out)} * {_n(fpi)} = {_n(feet)} "
+                     f"ft {other} of the line")
+        return words, _q("station_to_xy", alignment=note["alignment"], station=note["station"],
+                         offset=signed, sheet=name)
+
+    # -- where each note's text would first stand
+    waiting = list(range(n))
+    head = ((lead + " " if lead else "") + opening + (" " if opening else "") + frame_words
+            + f" Where a note's text stands is the drafter's to choose: first at its point's "
+            f"own station, further off the line, so the leader runs square off the line and "
+            f"away from its lettering"
+            + ("" if one else "; neighbouring notes are started at different distances, so "
+               "their texts do not stand in one row")
+            + f". Ask the engine where that falls on {name} for {each} note.")
+    while waiting:
+        calls, says = [], []
+        for i in waiting:
+            words, call = first_place(notes[i])
+            calls.append(call)
+            says.append(f"{cap(ordinal(i))}, pointing at {notes[i]['station']}"
+                        + (f", {_n(abs(notes[i]['offset']))} ft {_side(notes[i]['offset'])},"
+                           if notes[i]["offset"] else ", on the line,")
+                        + f" is tried {words}.")
+        results = yield Turn(head + " " + " ".join(says), calls)
+        spent += len(calls)
+        again, off_sheet = [], []
+        for i, result in zip(waiting, results):
+            seen = result.get("on_sheet") or {}
+            if not result.get("ok") or not seen.get("visible"):
+                again.append(i)
+                off_sheet.append(f"{name} does not show {ordinal(i)}'s place")
+                continue
+            notes[i]["at"] = (_r(seen["sheet_point"][0]), _r(seen["sheet_point"][1]))
+            notes[i]["model"] = (_r(result["point"][0]), _r(result["point"][1]))
+        waiting = again
+        head = cap("; ".join(off_sheet)) + "." if off_sheet else ""
+
+    # -- the lettering the sheet shows from the model round those places, read once; and,
+    #    where the sheet has callouts already and the task states no size, the size they are
+    xs, ys = [note["model"][0] for note in notes], [note["model"][1] for note in notes]
+    reach = round(NOTE_REACH_IN * fpi, 3)
+    region = [round(min(xs) - reach, 3), round(min(ys) - reach, 3),
+              round(max(xs) + reach, 3), round(max(ys) + reach, 3)]
+    spread = (f"That place is at x {_n(xs[0])}, y {_n(ys[0])} in the model" if one else
+              f"In the model those places lie between x {_n(min(xs))} and {_n(max(xs))} and "
+              f"between y {_n(min(ys))} and {_n(max(ys))}")
+    sized = height is None
+    say = (f"{spread}. Before anything goes down, read once the lettering {name} shows from "
+           f"the model within {_n(NOTE_REACH_IN)} in of {'it' if one else 'them'}, further "
+           f"than any note will stand: {_n(NOTE_REACH_IN)} * {_n(fpi)} = {_n(reach)} ft, so "
+           f"from x {_n(min(xs))} - {_n(reach)} = {_n(region[0])} to {_n(max(xs))} + "
+           f"{_n(reach)} = {_n(region[2])} and from y {_n(min(ys))} - {_n(reach)} = "
+           f"{_n(region[1])} to {_n(max(ys))} + {_n(reach)} = {_n(region[3])}. Each row "
+           f"carries the corners of its lettering on the paper."
+           + (f" The task states no size for the notes, so see how {name} letters the "
+              f"callouts it already has: one of them, whole, from {level}." if sized else ""))
+    shown: Dict[str, list] = {}  # lettering read so far, by id: its corners on the paper
+    ink: Dict[str, tuple] = {}  # strokes of lettering seen on the paper, by id: a point on each
+    start = 0
+    size_words = ""
+    while True:
+        params = {"bounds": region, "visible_on": name, "type": ["text", "dimension"],
+                  "limit": NOTE_ROWS}
+        if start:
+            params["start"] = start
+        calls = [_q("find_entities", **params)]
+        if sized:
+            calls.append(_q("find_entities", space=name, layer=level, type="text",
+                            anchor={"kind": "callout"}, detail="full", limit=1))
+        results = yield Turn(say, calls)
+        _ok(results, calls)
+        spent += len(calls)
+        if sized:
+            sized = False
+            there = results[1].get("entities") or []
+            if there and (there[0].get("entity") or {}).get("height"):
+                height = _r(there[0]["entity"]["height"])
+                size_words = (f" {there[0]['id']}, a callout already on {name}, is lettered "
+                              f"{_n(height)} in high, so the new notes match it.")
+            else:
+                size_words = (f" {name} has no callout yet to match, so the notes take the "
+                              "engine's own size for sheet lettering.")
+        rows = results[0].get("entities") or []
+        for row in rows:
+            if row.get("paper_corners"):
+                shown[row["id"]] = _corners(row)
+        more = results[0].get("more")
+        if not more or not rows:
+            break
+        start = int(more["start"])
+        say = (f"That answer holds {results[0]['count']} of {results[0]['total']} rows; read on "
+               f"from row {start}.")
+        if spent > NOTE_CALLS:
+            raise NotCovered("more lettering round the notes than the episode has calls for")
+    verdict = ((f"{name} shows no lettering from the model within reach of the notes."
+                if not shown else
+                f"{name} shows lettering from the model within reach of the notes; each note "
+                f"is kept out of the boxes those rows give.") + size_words)
+
+    def shape(note: dict, px: float, py: float) -> tuple:
+        """The box a note's text would take at a place, and the line its leader would run
+        (its point, its shoulder's start, its text), from the size it was read back at:
+        ``(text box, leader, words)``."""
+        tx, ty = note["tip"]
+        tw, th = note["size"]
+        half = round(th / 2.0, 3)
+        right = tx <= px
+        a, c = (px, round(px + tw, 3)) if right else (round(px - tw, 3), px)
+        b, d = round(py - half, 3), round(py + half, 3)
+        turn_x = round(px - note["reach"], 3) if right else round(px + note["reach"], 3)
+        words = (f"x {_n(px)} {'+' if right else '-'} {_n(tw)} = {_n(c if right else a)}, y "
+                 f"{_n(py)} - {_n(half)} = {_n(b)} to {_n(py)} + {_n(half)} = {_n(d)}")
+        return (a, b, c, d), [(tx, ty), (turn_x, py), (px, py)], words
+
+    def blocked(i: int, box: tuple, leader: Sequence) -> str:
+        """What a note at ``box`` with its leader along ``leader`` would stand on, of all
+        that has been read so far: the frame, the lettering, the other notes."""
+        if box[0] < inner[0] or box[1] < inner[1] or box[2] > inner[2] or box[3] > inner[3]:
+            return "its text would run past the frame's quarter inch"
+        for eid, other in shown.items():
+            if _on(box, other):
+                return f"its text would stand on {eid}"
+            if _crossed(leader, other):
+                return f"its leader would cross {eid}"
+        for j, other in enumerate(notes):
+            if j == i or not other["box"]:
+                continue
+            if _meet(box, other["box"]) or _crossed(leader, _quad(other["box"])):
+                return f"it would stand on {ordinal(j)}"
+            if _crossed(other["leader"], _quad(box)):
+                return f"the leader of {ordinal(j)} would cross it"
+        for old in notes[i]["tried"]:
+            if _meet(box, old):
+                return "it would stand where it was already tried"
+        for eid, (x, y) in ink.items():
+            if (box[0] - NOTE_NEAR_IN <= x <= box[2] + NOTE_NEAR_IN
+                    and box[1] - NOTE_NEAR_IN <= y <= box[3] + NOTE_NEAR_IN):
+                return f"it would stand on {eid}, a stroke of lettering seen there"
+        return ""
+
+    def move(i: int) -> tuple:
+        """The note's next place, the first round its point that clears everything read so
+        far: the words that work it out, and the call that sets it there."""
+        note = notes[i]
+        tx, ty = note["tip"]
+        whys: List[str] = []
+        while True:
+            note["move"] += 1
+            if note["move"] >= len(NOTE_MOVES):
+                kinds = Counter(" ".join(why.split()[:4]) for why in whys)
+                raise NotCovered(f"no place round the point at {note['station']} is clear for "
+                                 f"its note ({dict(kinds.most_common(4))})")
+            dx, dy = NOTE_MOVES[note["move"]]
+            px, py = round(tx + dx, 3), round(ty + dy, 3)
+            if px <= 0 or py <= 0:
+                continue
+            box, leader, sums = shape(note, px, py)
+            why = blocked(i, box, leader)
+            if not why:
+                break
+            whys.append(why)
+        note["at"] = (px, py)
+        words = (f"{_n(abs(dx))} in {'right' if dx > 0 else 'left'} of its point and "
+                 f"{_n(abs(dy))} in {'up' if dy > 0 else 'down'}, at x {_n(tx)} "
+                 f"{'+' if dx > 0 else '-'} {_n(abs(dx))} = {_n(px)}, y {_n(ty)} "
+                 f"{'+' if dy > 0 else '-'} {_n(abs(dy))} = {_n(py)}, where its text would take "
+                 f"{sums}, and neither it nor its leader meets anything read so far")
+        return words
+
+    def call_for(note: dict) -> ToolCall:
+        params = {"space": name, "alignment": note["alignment"],
+                  "target_anchor": {"station": note["station"], "offset": note["offset"]},
+                  "position": [note["at"][0], note["at"][1]], "content": note["content"],
+                  "layer": level}
+        if height is not None:
+            params["height"] = height
+        return _q("place_callout", **params)
+
+    pending = list(range(n))
+    first = True
+    while pending:
+        # -- set (or set again) every note still to settle
+        calls, says = [], []
+        for i in pending:
+            note = notes[i]
+            if note["ids"]:
+                calls.append(_q("delete_entities", ids=list(note["ids"])))
+                says.append(f"{cap(ordinal(i))} is set again {move(i)}.")
+            else:
+                says.append(f"{cap(ordinal(i))} goes at x {_n(note['at'][0])}, y "
+                            f"{_n(note['at'][1])}.")
+            calls.append(call_for(note))
+        if spent + len(calls) + 3 * len(pending) > NOTE_CALLS:
+            raise NotCovered("the notes do not settle within the calls an episode has")
+        if first:
+            head = (f"{verdict} Set {each} note where the engine put its place, its text "
+                    f"reading away from its point, on {level_words}"
+                    + (f", in {_n(height)} in text" + (" as the task states" if stated else "")
+                       if height is not None else "") + ".")
+        else:
+            head = verdict
+        results = yield Turn((head + " " if head else "") + " ".join(says), calls)
+        _ok(results, calls)
+        spent += len(calls)
+        made = [r for c, r in zip(calls, results) if c.name == "place_callout"]
+        for i, result in zip(pending, made):
+            note = notes[i]
+            note["ids"] = list(result["created"])
+            texts = [eid for eid in note["ids"] if eid.startswith("TX-")]
+            if len(texts) != 1:
+                raise NotCovered("place_callout did not report the note's text")
+            note["text"] = texts[0]
+        first = False
+        # -- read each one back for the box its text takes and where its tip landed
+        calls = [_q("get_entity", id=notes[i]["text"]) for i in pending]
+        results = yield Turn(
+            f"Read {'the note' if len(pending) == 1 else 'each note'} back for the box its "
+            "text takes on the paper and where its leader's tip landed.", calls)
+        _ok(results, calls)
+        spent += len(calls)
+        calls, says = [], []
+        shoulder_said = False
+        for i, result in zip(pending, results):
+            note = notes[i]
+            a, b, c, d = (_r(v) for v in result["bbox"])
+            record = (result.get("entity") or {})
+            tip = (record.get("anchor") or {}).get("tip")
+            if not tip:
+                raise NotCovered(f"{note['text']} carries no leader tip in its record")
+            tx, ty = _r(tip[0]), _r(tip[1])
+            px, py = note["at"]
+            high = _r(record.get("height") or 0.0)
+            note["reach"] = round(NOTE_SHOULDER * high, 3)
+            # the shoulder runs from the text back toward the point: the leader's slant ends
+            # where the shoulder starts
+            right = record.get("halign") != "right"
+            turn_x = round(px - note["reach"], 3) if right else round(px + note["reach"], 3)
+            note["tip"] = (tx, ty)
+            note["box"] = (a, b, c, d)
+            note["size"] = (round(c - a, 3), round(d - b, 3))
+            note["leader"] = [(tx, ty), (turn_x, py), (px, py)]
+            hull = [min(a, tx, turn_x), min(b, ty), max(c, tx, turn_x), max(d, ty)]
+            calls.append(_q("find_entities", space=name, bounds=[a, b, c, d], limit=NOTE_FEW))
+            calls.append(_q("find_entities", space=name, bounds=hull,
+                            type=list(_LETTERING_TYPES), limit=NOTE_FEW))
+            says.append(
+                f"{note['text']} takes x {_n(a)} to {_n(c)} and y {_n(b)} to {_n(d)}"
+                + ("" if shoulder_said else
+                   f"; a leader ends in a shoulder {_n(NOTE_SHOULDER)} * {_n(high)} = "
+                   f"{_n(note['reach'])} in long at its text")
+                + f". Its leader runs from its point at x {_n(tx)}, y {_n(ty)} to its shoulder "
+                f"at x {_n(px)} {'-' if right else '+'} {_n(note['reach'])} = {_n(turn_x)}, y "
+                f"{_n(py)}; text and leader together lie inside x {_n(hull[0])} to "
+                f"{_n(hull[2])}, y {_n(hull[1])} to {_n(hull[3])}.")
+            shoulder_said = True
+        results = yield Turn(
+            " ".join(says) + f" Search the paper of {name} under "
+            f"{'the' if len(pending) == 1 else 'each'} text for what else is there, and the "
+            f"box that holds {'the' if len(pending) == 1 else 'each'} text and its leader for "
+            "other lettering.", calls)
+        _ok(results, calls)
+        spent += len(calls)
+        # -- what stands in each one's way
+        owner = {eid: j for j, other in enumerate(notes) for eid in other["ids"]}
+        movers: List[int] = []
+        words: List[str] = []
+        for at, i in enumerate(pending):
+            note = notes[i]
+            under, lettered = results[2 * at], results[2 * at + 1]
+            box, leader = note["box"], note["leader"]
+            why = ""
+            if box[0] < inner[0] or box[1] < inner[1] or box[2] > inner[2] or box[3] > inner[3]:
+                why = "its text runs past the frame's quarter inch"
+            linework = 0
+            # the lettering in the box that holds its text and its leader
+            for row in lettered.get("entities") or []:
+                if row["id"] in owner:
+                    continue  # a note's own text, or another new note's: judged by their boxes
+                if row.get("paper_corners"):
+                    other = _corners(row)
+                    shown[row["id"]] = other
+                    if why:
+                        continue
+                    if _on(box, other):
+                        why = (f"its text stands on {row['id']}, lettered on the paper at "
+                               f"{_span_words(other)}")
+                    elif _crossed(leader, other):
+                        why = (f"its leader runs through {row['id']}, lettered on the paper at "
+                               f"{_span_words(other)}")
+                elif not why:
+                    why = f"{row['id']}, a {row['type']}, stands in the box of its text and leader"
+            if not why and int(lettered.get("total") or 0) > len(lettered.get("entities") or []):
+                why = "the paper holds more lettering round it than one answer lists"
+            # what else lies under its text
+            for row in under.get("entities") or []:
+                if row["id"] in owner or row.get("type") in _LETTERING_TYPES:
+                    continue
+                at_point = row.get("point") or []
+                if (row.get("anchor") or {}).get("kind") == "callout_leader":
+                    if not why:
+                        why = (f"{row['id']}, the leader of a callout already on the sheet, "
+                               "runs under its text")
+                elif "TEXT" in str(row.get("layer") or "").upper():
+                    # lettering drawn a stroke at a time
+                    if len(at_point) == 2:
+                        ink[row["id"]] = (float(at_point[0]), float(at_point[1]))
+                    if not why:
+                        why = (f"{row['id']} lies under its text, on {row['layer']}, a level of "
+                               "lettering drawn in strokes")
+                else:
+                    linework += 1
+            if not why and int(under.get("total") or 0) > len(under.get("entities") or []):
+                why = "the paper holds more under its text than one answer lists"
+            if not why:
+                for eid, other in shown.items():
+                    if _on(box, other):
+                        why = f"its text stands on {eid}, which shows at {_span_words(other)}"
+                    elif _crossed(leader, other):
+                        why = (f"its leader runs through {eid}, which shows at "
+                               f"{_span_words(other)}")
+                    if why:
+                        break
+            if not why:
+                # another note: one set before this turn, or an earlier one of this turn
+                # that stays
+                for j, other in enumerate(notes):
+                    if j == i or not other["box"] or (j in pending and (j > i or j in movers)):
+                        continue
+                    if _meet(box, other["box"]) or _crossed(leader, _quad(other["box"])):
+                        why = f"it stands on {ordinal(j)} ({other['text']})"
+                    elif _crossed(other["leader"], _quad(box)):
+                        why = f"the leader of {ordinal(j)} ({other['text']}) crosses its text"
+                    if why:
+                        break
+            if why:
+                movers.append(i)
+                note["tried"].append(box)
+                words.append(f"{note['text']} moves: {why}. Its text is {_n(box[2])} - "
+                             f"{_n(box[0])} = {_n(note['size'][0])} in wide and {_n(box[3])} - "
+                             f"{_n(box[1])} = {_n(note['size'][1])} in high, half of that "
+                             f"{_n(note['size'][1])} / 2 = {_n(round(note['size'][1] / 2.0, 3))}.")
+            else:
+                words.append(f"{note['text']} stays: its text is inside the frame and off "
+                             "every piece of lettering, and its leader runs through none"
+                             + ("; what else is under it is linework, which a note may cross."
+                                if linework else "; nothing else is under it."))
+        # a mover's old place no longer stands in anyone's way
+        for i in movers:
+            notes[i]["box"] = notes[i]["leader"] = None
+        pending = movers
+        verdict = " ".join(words)
+    return {"carry": verdict + ("" if one else " Every note stands clear."),
+            "done": (f"placed {'a construction callout' if one else 'the ' + _COUNTS[n - 1] + ' construction callouts'} "
+                     f"on {name} ({level}), {'' if one else 'each '}aimed at its station and "
+                     f"offset through {through} and set clear of the paper's and the plan's "
+                     f"lettering"),
+            "notes": [note["text"] for note in notes]}
+
+
 #: the first turn's words, one per conversation (FIX_PLAN.md Stage 3, item 3): until 2026-11-30 every recording
 #: opened with the first, word for word, and a trained file opened every episode with it, whatever the task
 OPENINGS = (
@@ -3606,13 +4163,20 @@ OPENINGS = (
     "Begin with a read of the file, so the work starts from what is already in it.",
     "Get the lay of the file: its sheets and design, and the layers to draw on.",
     "Two reads before anything else: the document's state and its layer list.",
+    "Before any drafting, the file itself: its summary, and the layers it has.",
+    "Open with what is there: the document's sheets and design, and its layer list.",
+    "The file is read first, its summary and its layers; the drawing comes after.",
+    "Find out what the document already holds, sheets, design and layers, before adding to it.",
 )
 
 
-def _voice(text: str) -> random.Random:
-    """The wording's dice for one task, from its request: the same request is recorded the same way every
-    time, and two requests are not recorded alike."""
-    return random.Random(zlib.crc32(text.encode("utf-8")))
+def _voice(text: str, salt: str = "") -> random.Random:
+    """The wording's dice for one task, from its request and, where the recorder gives one, the task's own
+    mark (``salt``, its id): the same task is recorded the same way every time, and two tasks are not recorded
+    alike.  The request alone will not do: a vague request is the same words for every sheet of its type
+    ("Station ALIGN-1."), and the first recording under ``WORDINGS`` said half of a set's conversations the
+    same way (2026-12-01).  The dice choose words only; nothing a call sends comes from them."""
+    return random.Random(zlib.crc32((text + ("\n" + salt if salt else "")).encode("utf-8")))
 
 
 def closing_note(done: Sequence[str]) -> str:
@@ -3623,12 +4187,369 @@ def closing_note(done: Sequence[str]) -> str:
     return said[:1].upper() + said[1:] + "." if said else "Nothing in the drawing needed changing."
 
 
-def solve(text: str, phases: Sequence[str]) -> Generator[Turn, List[dict], Turn]:
+# ------------------------------------------------------------ more than one way to say it
+
+#: the drafter's stock sentences, each with other ways of saying the same thing (FIX_PLAN.md
+#: Stage 3, item 3: "two or three wordings a step").  Until 2026-12-01 a step was said one
+#: way in every recording: of the 50,167 assistant turns of the vague references 3,375 were
+#: distinct once names and numbers were masked (6.7%), and a file trained on them said its
+#: lines whatever the document showed.  ``reworded`` puts one of these, or the sentence as
+#: it stands, wherever the sentence occurs, by the task's own dice (``_voice``).  No wording
+#: carries a number or a name of its own, and none touches a sum: what a turn works out is
+#: said the one way the audit reads.
+WORDINGS: tuple = (
+    ("This file holds no alignment of its own, so look for one in the attached base drawing.",
+     ("No alignment is in this file itself, so the attached base drawing is the place to look for one.",
+      "The design here has no alignment of its own; list the ones its references bring in.")),
+    ("Set the annotation scale to match, so the engine sizes the lettering for that sheet.",
+     ("The annotation scale has to match that, so that the engine sizes the lettering for that sheet: set it.",
+      "Match the annotation scale to it, and the engine sizes the lettering for that sheet.")),
+    ("Letter the bearing and length of each at its middle, on ",
+     ("Each takes its bearing and length at its middle, on ",
+      "Put the bearing and length of each at its midpoint, on ")),
+    ("Number each at its midpoint, on ",
+     ("Each takes its number at its midpoint, on ",
+      "Give each its number at the middle of the curve, on ")),
+    ("ticks, station numbers and the curve points, all on ",
+     ("the ticks, the station numbers and the curve points, every one on ",
+      "ticks first, then the station numbers and the curve points, all of it on ")),
+    ("The engine's own curve table is the standard one, so only the layer is named: ",
+     ("The curve table the engine builds is the standard one; the layer is all that needs naming: ",
+      "Only the layer is named, since the engine's own curve table is the standard: ")),
+    ("The table's position is its top-left corner; put it a quarter inch inside the top-left corner of the usable area: ",
+     ("A table is placed by its top-left corner; set that a quarter inch inside the usable area's top-left corner: ",
+      "The table goes by its top-left corner, a quarter inch in from the top-left corner of the usable area: ")),
+    ("Read each table back for the box it takes up, and check it against the plan and what was already on the paper.",
+     ("Each table is read back for the box it takes, to check that against the plan and against what the paper already held.",
+      "Now read each table back: the box it takes up is checked against the plan and what was on the paper before.")),
+    ("Nothing that was on the paper is near.",
+     ("Nothing already on the paper is near it.", "What was on the paper before is nowhere near.")),
+    ("The task gives no title block values, so they come from the document.",
+     ("No title block values are in the task, so the document supplies them.",
+      "The title block's values are left to the document: the task states none.")),
+    ("It is a plan sheet of a roadway, so the title is ROADWAY PLAN.",
+     ("A roadway's plan sheet is titled ROADWAY PLAN.",
+      "The sheet is a roadway plan, which makes its title ROADWAY PLAN.")),
+    ("Find the room for the table before it goes down: ",
+     ("Before the table goes down, find where it has room: ",
+      "The table needs clear paper, so find that first: ")),
+    ("The engine sets a line's lettering clear of itself, not of anything else, so read back where the new labels fell: ",
+     ("A line's lettering is set clear of itself by the engine and of nothing else, so see where the new labels fell: ",
+      "The engine keeps a line's own labels off each other and looks at nothing else; read back where the new ones landed: ")),
+    ("Read them back where they now sit, with their corners.",
+     ("Read them back in their new places, corners and all.",
+      "Now read them back where they sit, each with its corners.")),
+    ("Read it back where it now sits, with its corners.",
+     ("Read it back in its new place, corners and all.",
+      "Now read it back where it sits, with its corners.")),
+    ("Create the levels that are not there yet, each with its standard color and weight.",
+     ("The levels that are missing are created, each with the standard's color and weight.",
+      "Some of the office's levels are not there yet: create them, each with its standard color and weight.")),
+    ("Asking again would cut it at the same place, so what is on the paper is asked for by kind and by place where the work needs it.",
+     ("A second ask would be cut at the same place; what is on the paper is asked for by kind and by place instead, where the work needs it.",
+      "It would be cut at the same place if asked again, so the paper is read by kind and by place, where the work needs it.")),
+    ("No viewport is turned, so north is up the sheet and the arrow stands as it is.",
+     ("With no viewport turned, north is up the sheet, and the arrow stands as it is.",
+      "North is up the sheet, no viewport being turned, so the arrow is not turned either.")),
+    ("the table goes in the corner and its place is checked once it is down.",
+     ("the table goes in the corner, and where it landed is checked afterwards.",
+      "the table is put in the corner and its place checked once it is there.")),
+    ("Take its corners back to the model, to ask what the sheet shows there.",
+     ("Its corners are taken back to the model, to ask what the sheet shows there.",
+      "Map its corners back into the model and ask what the sheet shows there.")),
+    ("So see what the new labels fell on by asking narrowly.",
+     ("So ask narrowly what the new labels fell on.",
+      "What the new labels fell on is asked for narrowly, then.")),
+    ("Whatever a new label could sit on lies in that box.",
+     ("Anything a new label could sit on is inside that box.",
+      "That box holds whatever a new label could have landed on.")),
+    ("Both ends of each stretch show inside its frame.",
+     ("Each stretch shows both its ends inside its frame.",
+      "Inside each frame both ends of its stretch show.")),
+    ("Ask the engine which model point shows at each middle.",
+     ("Which model point shows at each middle is the engine's to say: ask it.",
+      "Ask the engine for the model point that shows at each middle.")),
+    ("Ask where each break falls on its sheets now, to check the labels against.",
+     ("Now ask where each break falls on its sheets; the labels are checked against that.",
+      "To check the labels, ask where each break now falls on its sheets.")),
+    ("Read each match line label back for the box it takes, and each sheet as it now stands.",
+     ("Each match line label is read back for the box it takes, and each sheet as it stands now.",
+      "Read back the box each match line label takes, and each sheet as it now stands.")),
+    ("Then ask the engine where the stretch falls on the paper.",
+     ("The engine is then asked where the stretch falls on the paper.",
+      "Where the stretch falls on the paper is then the engine's to say.")),
+    ("Read each north arrow back for the box it takes, to see it is clear of the match line lettering put on its sheet.",
+     ("Each north arrow is read back for its box, to see that it clears the match line lettering put on its sheet.",
+      "To see each north arrow clear of the match line lettering on its sheet, read it back for the box it takes.")),
+    ("The view is turned, so the corners span a wider box in the model than on the paper.",
+     ("Because the view is turned, the corners span a wider box in the model than on the paper.",
+      "In the model the corners span a wider box than on the paper, the view being turned.")),
+    ("That is inside the viewport's frame, so see what the sheet shows there.",
+     ("That lies inside the viewport's frame; see what the sheet shows there.",
+      "The viewport's frame takes that in, so ask what the sheet shows there.")),
+    ("Take the corners of that box back to the model.",
+     ("The corners of that box are taken back to the model.",
+      "Map that box's corners back into the model.")),
+    ("The view is turned, so the corners span a wider box in the model than the table itself.",
+     ("Because the view is turned, the corners span a wider box in the model than the table does.",
+      "In the model the corners span more than the table itself, the view being turned.")),
+    ("the same point is the middle of the stretch at any scale.",
+     ("at any scale the middle of the stretch is that same point.",
+      "that point is the middle of the stretch whatever the scale.")),
+    ("Draw the centerline of ", ("The centerline is drawn: ", "Put down the centerline of ")),
+    ("Station ", ("Station ", "Put the stationing on ")),
+    ("See what the new labels fell on", ("Find out what the new labels landed on",)),
+    ("Read the tangents and curves of ", ("Read the tangents and the curves of ",
+                                          "The tangents and curves are read too, of ")),
+    ("Ask only for what lies in the box: ",
+     ("Ask for no more than what lies in the box: ", "Only what lies in the box is asked for: ")),
+    ("A quarter inch round that: ", ("With a quarter inch round that: ",
+                                     "Allow a quarter inch round that: ")),
+    ("A quarter inch round the table: ", ("With a quarter inch round the table: ",
+                                          "Allow a quarter inch round the table: ")),
+    ("Its head came whole, and the viewport is in it",
+     ("The head of it came whole, with the viewport in it",
+      "Its head, which holds the viewport, came whole")),
+    ("the sheet carries more than one answer holds.",
+     ("the sheet holds more than fits one answer.", "there is more on the sheet than one answer holds.")),
+    ("The dimension line goes through the measured points: ",
+     ("The dimension line runs through the points it measures: ",
+      "Its dimension line passes through the measured points: ")),
+    ("The office's place for it is the upper right of the sheet, at ",
+     ("It goes where the office puts it, the upper right of the sheet, at ",
+      "The office keeps it at the upper right of the sheet, at ")),
+    ("The lettering goes in the model and is read on the sheet, so read ",
+     ("The lettering is drawn in the model and read on the sheet, so read ",
+      "Lettering goes in the model but is read on the sheet: read ")),
+    ("Every pair on ", ("Each pair on ",)),
+    ("apart along no side, so the two meet.",
+     ("apart along neither side, so they meet.", "not apart along any side: the two meet.")),
+    ("Delete it and set the same label again on the other side of the line, ",
+     ("Take it off and set the same label again across the line, ",
+      "It is deleted and the same label set again on the line's other side, ")),
+    ("Search that box for anything ", ("Look in that box for anything ",
+                                       "That box is searched for anything ")),
+    ("Map the two corners of the model's extents onto ",
+     ("Take the two corners of the model's extents onto ",
+      "The two corners of the model's extents are mapped onto ")),
+    ("a curve lies inside the corner its tangents make at the PI.",
+     ("a curve stays inside the corner its tangents make at the PI.",
+      "inside the corner its tangents make at the PI is where a curve lies.")),
+    ("Where a note's text stands is the drafter's to choose: first at its point's own station, further off the line, so the leader runs square off the line and away from its lettering",
+     ("The drafter chooses where a note's text stands: at its point's own station to begin with, further off the line, which runs the leader square off the line and away from its lettering",
+      "Where the text of a note stands is for the drafter to choose; it starts at the point's own station, further off the line, the leader then square to the line and clear of its lettering")),
+    ("so the engine finds the point through the viewport and none is worked out by hand; a point left of its line takes a negative offset.",
+     ("which has the engine find the point through the viewport, none worked out by hand; left of the line is a negative offset.",
+      "so no point is worked out by hand: the engine finds each through the viewport. A point to the left of its line takes a negative offset.")),
+    ("Before anything goes down, read once the lettering ",
+     ("Nothing goes down before the lettering is read, once: what ",
+      "First, and once, read the lettering ")),
+    ("Each row carries the corners of its lettering on the paper.",
+     ("Every row gives the corners of its lettering on the paper.",
+      "The corners of each one's lettering on the paper come with its row.")),
+    ("its text is inside the frame and off every piece of lettering, and its leader runs through none",
+     ("its text keeps inside the frame and off all lettering, and its leader passes through none",
+      "inside the frame, its text on no lettering and its leader through none")),
+    ("The drawing has the NORTH_ARROW block, and ",
+     ("The NORTH_ARROW block is in the drawing, and ", "The drawing holds the NORTH_ARROW block, and ")),
+    ("The viewport's frame tops out at ",
+     ("The top of the viewport's frame is at ", "The viewport's frame goes no higher than ")),
+    ("The office plots plans at ", ("Plans are plotted in this office at ",
+                                    "The office's plan scales are ")),
+    ("Each sheet is numbered by its name, the file holds ",
+     ("Every sheet takes its name as its number, the file holds ",
+      "A sheet's number is its name, the file holds ")),
+    ("The document's own record gives ",
+     ("The document's own record carries ", "On the document's own record are ")),
+    ("Set each frame to that size and centre it on the point the engine gave, which keeps the plan in the middle of its sheet.",
+     ("Each frame is set to that size and centred on the point the engine gave, so the plan stays in the middle of its sheet.",
+      "Give each frame that size and centre it on the engine's point; the plan then sits in the middle of its sheet.")),
+    ("wide enough that every label of the stretch shows whole, and no further into the next sheet's stretch than it must reach.",
+     ("wide enough to show every label of the stretch whole, reaching no further into the next sheet's stretch than it has to.",
+      "so wide that each label of the stretch shows whole, and into the next sheet's stretch no further than that takes.")),
+    ("That frame is ", ("The frame is then ", "Such a frame is ")),
+    ("The north arrows are clear of the match line lettering.",
+     ("Each north arrow is clear of the match line lettering.",
+      "The match line lettering is clear of the north arrows.")),
+    ("the viewport and the scale it shows the model at, the usable area inside the border, the title block and what is already on the paper",
+     ("its viewport and the scale that shows the model at, the usable area inside its border, its title block and what the paper already carries",
+      "the viewport with its scale, the usable area inside the border, the title block, and whatever is on the paper already")),
+    ("; its box is ", ("; the box round it is ", "; its box measures ")),
+    ("Whichever", ("Whichever",)),
+    ("Ask where ", ("Ask where ", "Find out where ")),
+    ("so its middle is at ", ("which puts its middle at ", "and its middle is at ")),
+    ("Dimension ", ("Dimension ", "Put a dimension on ")),
+    ("Read the ", ("Read the ", "Now read the ")),
+    ("so the table is clear above the plan.", ("so the table stands clear above the plan.",
+                                              "which leaves the table clear above the plan.")),
+    ("Nothing else on the paper is inside that box.",
+     ("That box holds nothing else on the paper.", "On the paper nothing else lies inside that box.")),
+    (re.compile(r"(\S+) takes up x (\S+) to (\S+) and y (\S+) to (\S+) on (\S+)\.(?= |$)"),
+     (r"On \6, \1 runs from x \2 to \3 and from y \4 to \5.",
+      r"\1 lies between x \2 and \3 and between y \4 and \5 on \6.")),
+    (re.compile(r"(\S+) shows the model at (\S+) ft to the inch\. "),
+     (r"The model shows on \1 at \2 ft to the inch. ", r"On \1 the model is at \2 ft to the inch. ")),
+    (re.compile(r"The model's extents reach up to y (\S+) there, "),
+     (r"There the model's extents stop at y \1, ", r"The plan reaches no higher than y \1 there, ")),
+    (re.compile(r"No box round the corners of the new lettering meets another's on (\S+)\."),
+     (r"On \1 no box round the new lettering's corners meets another's.",
+      r"None of the boxes round the new lettering's corners meets another on \1.")),
+    (re.compile(r"The viewport is turned (\S+)°, so the lettering takes that as its view_rotation and reads "
+                r"upright on the plotted sheet, not in the model\."),
+     (r"The viewport's turn is \1°; the lettering takes that as its view_rotation, to read upright on the "
+      r"plotted sheet rather than in the model.",
+      r"With the viewport turned \1°, the lettering is given that as its view_rotation, so it reads "
+      r"upright as plotted, not in the model.")),
+    (re.compile(r"Nothing (\S+) shows from the model is within a quarter inch of its table\."),
+     (r"Nothing that \1 shows from the model comes within a quarter inch of its table.",
+      r"Within a quarter inch of its table \1 shows nothing from the model.")),
+    (re.compile(r"On (\S+) the usable area runs from x "),
+     (r"The usable area of \1 runs from x ", r"\1 has a usable area from x ")),
+    (re.compile(r"The answer for (\S+) was cut: "),
+     (r"What came back for \1 was cut: ", r"\1's answer came back cut: ")),
+    ("the boxes round their corners meet;",
+     ("their corner boxes meet;", "the boxes round the corners of the two meet;")),
+    ("there the two are compared along their sides.",
+     ("the two are then compared along their sides.", "there their sides are compared instead.")),
+    (re.compile(r"Every pair on (\S+) is apart by the boxes round their corners, but where those meet;"),
+     (r"On \1 the boxes round each pair's corners keep the pair apart, except where they meet;",
+      r"Each pair on \1 is apart by the boxes round its corners, but for those that meet;")),
+    ("the project, then the county, then the agency.",
+     ("first the project, then the county, last the agency.",
+      "the project, the county and then the agency.")),
+    ("Its two ends and the PI of each curve on it bound it: ",
+     ("It is bounded by its two ends and the PI of each curve on it: ",
+      "The two ends of it and each curve's PI bound it: ")),
+    (re.compile(r"Draw the centerline of (\S+) from the design, on the alignment's own level, "),
+     (r"The centerline of \1 is drawn from the design, on the alignment's own level, ",
+      r"\1's centerline comes straight from the design; draw it on the alignment's own level, ",
+      r"Put down the centerline of \1 as the design has it, on the alignment's own level, ")),
+    (re.compile(r"Station (\S+) in model space, where every sheet shows it: "),
+     (r"\1 is stationed in model space, where every sheet shows it: ",
+      r"Put the stationing of \1 in model space, which every sheet shows: ",
+      r"The stationing of \1 goes in the model, where each sheet shows it: ")),
+    ("The list runs on: read the rest of it.",
+     ("There is more of the list: read the rest.", "The list is not all here yet; read on.",
+      "More rows follow: read the rest of the list.", "Read the rest of the list, which runs on.")),
+    (re.compile(r"(\S+) has (\d+) tangents\. "),
+     (r"\1 runs through \2 tangents. ", r"There are \2 tangents on \1. ")),
+    (re.compile(r"(\S+) has (\d+) curves\. "),
+     (r"\1 has \2 curves in it. ", r"There are \2 curves on \1. ")),
+    ("Centre each view on that point, ",
+     ("Each view is centred on that point, ", "Centre every view on that point, ")),
+    ("and ask where the two ends of its stretch fall now, to see that both show.",
+     ("then ask where the two ends of its stretch fall now: both have to show.",
+      "and see that both ends of its stretch show, by asking where they fall now.")),
+    (re.compile(r"Two (\S+)-ft lanes put an edge of pavement (\S+) ft each side of the centerline: "
+                r"offsets left \(negative\) and right, on "),
+     (r"With two \1-ft lanes the edges of pavement lie \2 ft each side of the centerline: offsets "
+      r"to the left (negative) and to the right, on ",
+      r"Two lanes of \1 ft put an edge of pavement \2 ft either side of the centerline, a negative "
+      r"offset to the left and a positive one to the right, on ")),
+    ("The task asks for the sheets themselves and leaves it to the drafter how many there are and where they break, so read the line first: ",
+     ("How many sheets there are and where they break is left to the drafter, the sheets themselves being the task, so the line is read first: ",
+      "The sheets are the task, their number and their breaks the drafter's to settle; read the line first: ")),
+    (re.compile(r"(\S+) has the same usable area as (\S+), so the same corner\."),
+     (r"The usable area of \1 is that of \2, so its corner is the same.",
+      r"\1 and \2 share a usable area, and so a corner.")),
+    (re.compile(r"(\S+) carries too much to read whole, and the engine sets a line's lettering clear of "
+                r"itself, not of anything else\."),
+     (r"There is too much on \1 to read whole, and the engine sets a line's lettering clear of itself "
+      r"and of nothing else.",
+      r"\1 cannot be read whole, and a line's lettering is set clear of itself only.")),
+    ("On the paper their corners run from x ",
+     ("Their corners on the paper run from x ", "On the paper the corners of those run from x ")),
+    ("restation it to that, to the hundredth.",
+     ("it is restationed to that, to the hundredth.", "restation it so, to the hundredth.")),
+    ("Read the lettering each sheet shows, each label with the point it is set at on the paper;",
+     ("Each sheet's lettering is read as it shows, every label with the point it is set at on the paper;",
+      "Read what lettering each sheet shows, with the paper point each label is set at;")),
+    (re.compile(r"The viewport is turned (\S+)°, so the model's extents are no box on the paper: "),
+     (r"With the viewport turned \1°, the model's extents are no box on the paper: ",
+      r"The viewport's turn of \1° leaves the model's extents no box on the paper: ")),
+    ("Read each note back for the box its text takes on the paper and where its leader's tip landed.",
+     ("Each note is read back: the box its text takes on the paper, and where its leader's tip landed.",
+      "Now read each note back for its text's box on the paper and the place its leader's tip landed.")),
+    ("Read the note back for the box its text takes on the paper and where its leader's tip landed.",
+     ("The note is read back: the box its text takes on the paper, and where its leader's tip landed.",
+      "Now read the note back for its text's box on the paper and the place its leader's tip landed.")),
+    (", past the end of the stretch at ", (", beyond the end of the stretch at ",
+                                          ", which is past the stretch's end at ")),
+    (", past the station number at ", (", beyond the station number at ",
+                                       ", which is past the station number at ")),
+    (", past the end of the match line at ", (", beyond the end of the match line at ",
+                                              ", which is past the match line's end at ")),
+    (re.compile(r"Dimension (\S+) from its left edge (\S+) to its right edge (\S+) on "),
+     (r"\1 is dimensioned from its left edge \2 to its right edge \3, on ",
+      r"Measure across \1, left edge \2 to right edge \3, on ")),
+    (re.compile(r"The (bearing|station number) at (\S+), (\S+) reads along (\S+);"),
+     (r"The \1 at \2, \3 runs along \4;", r"Along \4 reads the \1 at \2, \3;")),
+    (re.compile(r"The curve number at (\S+), (\S+) is set level near (\S+);"),
+     (r"The curve number at \1, \2 stands level near \3;",
+      r"Near \3 the curve number at \1, \2 is set level;")),
+    (re.compile(r"The bearing at (\S+), (\S+) takes x (\S+) to (\S+) and y (\S+) to (\S+) on the paper and "),
+     (r"On the paper the bearing at \1, \2 takes x \3 to \4 and y \5 to \6, and ",
+      r"The bearing at \1, \2 lies on the paper from x \3 to \4 and y \5 to \6, and ")),
+    ("Each frame keeps an inch and a quarter clear round ",
+     ("Every frame keeps an inch and a quarter clear round ",
+      "A frame keeps an inch and a quarter clear round ")),
+    (re.compile(r"every text (\S+) shows from the model, each with the corners of its lettering on the "
+                r"paper, and what is drawn on the paper\."),
+     (r"each text \1 shows from the model, with the corners of its lettering on the paper, and "
+      r"whatever is drawn on the paper.",
+      r"what is drawn on the paper, and every text \1 shows from the model with the corners of its "
+      r"lettering on the paper.")),
+    (re.compile(r"On (\S+) the model's extents fall between y (\S+) and y (\S+), and the usable area "
+                r"runs from x "),
+     (r"The model's extents on \1 fall between y \2 and y \3, and its usable area runs from x ",
+      r"On \1 the plan falls between y \2 and y \3, while the usable area runs from x ")),
+)
+#: the last two are not whole sentences of their own in ``Read ... of BASE:X``; left as they stand
+_KEEP = ("Station ", "Draw the centerline of ", "Every pair on ", "See what the new labels fell on",
+         "Read the tangents and curves of ", "Whichever", "Ask where ", "Dimension ", "Read the ")
+WORDINGS = tuple((said, others) for said, others in WORDINGS if said not in _KEEP)
+
+
+def reworded(say: str, dice: random.Random) -> str:
+    """``say`` with each stock sentence said one of its ways (``WORDINGS``), a throw of
+    ``dice`` at every place one occurs: the sentence as it stands, or another wording."""
+    for said, others in WORDINGS:
+        if not isinstance(said, str):  # a sentence with a name or a number in it
+            say = said.sub(lambda found: (found.group(0), *(found.expand(o) for o in others))[
+                dice.randrange(len(others) + 1)], say)
+            continue
+        if said not in say:
+            continue
+        parts = say.split(said)
+        say = parts[0] + "".join((said, *others)[dice.randrange(len(others) + 1)] + rest
+                                 for rest in parts[1:])
+    return say
+
+
+def solve(text: str, phases: Sequence[str], salt: str = "") -> Generator[Turn, List[dict], Turn]:
     """Draft ``phases`` for the task ``text`` asks, a turn at a time: yields a
     ``Turn``, is sent that turn's results, and returns the turn it submits
     with.  It is handed nothing else, so every value it sends was read from
     ``text``, from a result, or from spec v1's standards, or is worked out
-    from those in the line of shown work that goes with the call."""
+    from those in the line of shown work that goes with the call.  What each
+    turn says is the drafter's work (``_solve``) in one of its wordings
+    (``reworded``), by dice of the task's own (``_voice``; ``salt`` is the
+    task's id, which the recorder gives): the same task is recorded the same
+    way every time."""
+    dice = _voice(text + " | wordings", salt)
+    work = _solve(text, phases, salt)
+    try:
+        turn = next(work)
+        while True:
+            results = yield Turn(reworded(turn.say, dice), turn.calls)
+            turn = work.send(results)
+    except StopIteration as finished:
+        last = finished.value
+    return Turn(reworded(last.say, dice), last.calls)
+
+
+def _solve(text: str, phases: Sequence[str], salt: str = "") -> Generator[Turn, List[dict], Turn]:
+    """The drafter's work for ``solve``, each turn said its first way."""
     request = request_of(text)
     todo = [p for p in PHASE_ORDER if p in phases]
     #: a finished sheet whose line the designer has since changed (the revision dial)
@@ -3650,7 +4571,7 @@ def solve(text: str, phases: Sequence[str]) -> Generator[Turn, List[dict], Turn]
 
     # -- what the document holds: the two reads in either order, said one of several ways (no turn that every
     #    recording opens with, FIX_PLAN.md Stage 3, item 3)
-    voice = _voice(text)
+    voice = _voice(text, salt)
     calls = [_q("get_document_state", detail="summary"), _q("list_layers")]
     if voice.random() < 0.5:
         calls.reverse()
@@ -3659,7 +4580,8 @@ def solve(text: str, phases: Sequence[str]) -> Generator[Turn, List[dict], Turn]
     read = {c.name: r for c, r in zip(calls, results)}
     summary = read["get_document_state"]["summary"]
     meta = summary.get("meta") or {}
-    layers = {row["name"] for row in read["list_layers"]["layers"]}
+    layer_rows = list(read["list_layers"]["layers"])
+    layers = {row["name"] for row in layer_rows}
     sheets = [s["name"] for s in summary.get("sheets") or []]
     own = list(summary.get("alignments") or [])
 
@@ -3685,7 +4607,7 @@ def solve(text: str, phases: Sequence[str]) -> Generator[Turn, List[dict], Turn]
         done.append(f"created {alignment}")
     elif own:
         alignment = _named(request, own)
-    elif any(p in todo for p in MODEL_LETTERING + ("linework", "edges", "sheet", "table")):
+    elif any(p in todo for p in MODEL_LETTERING + ("linework", "edges", "sheet", "table", "notes")):
         calls = [_q("list_alignments", include_references=True)]
         results = yield Turn("This file holds no alignment of its own, so look for one in the "
                              "attached base drawing.", calls)
@@ -3979,10 +4901,17 @@ def solve(text: str, phases: Sequence[str]) -> Generator[Turn, List[dict], Turn]
             f"{'each' if len(cuts) > 1 else 'it'} joins")
 
     # -- the base drawing
-    if "reference" in todo and _BASEFILES.search(request):
+    #: base files the task names as an office does: a real sheet's own (``.rdraft``), or any
+    #: file given with the name it is attached under.  (A seeded sheet's one base drawing,
+    #: named in passing, is attached under the office's standard name, below)
+    office_files = _BASEFILES.findall(request)
+    if not (office_files and (all(n for _p, n in office_files)
+                              or any(p.endswith(".rdraft") for p, _n in office_files))):
+        office_files = []
+    if "reference" in todo and office_files:
         # a real sheet's own base files: each attached under the name the task gives it, or,
         # where it gives none, under the code its file name ends in, as the office names them
-        files = _BASEFILES.findall(request)
+        files = office_files
         calls, says, names = [], [], []
         for path, name in files:
             if not name:
@@ -4371,6 +5300,20 @@ def solve(text: str, phases: Sequence[str]) -> Generator[Turn, List[dict], Turn]
                         + (f", leaving {_and(blank)} blank because nothing in the document gives "
                            f"{'it' if len(blank) == 1 else 'them'}" if blank else ""))
 
+    # -- the sheet's construction callouts, after everything else on it
+    if "notes" in todo:
+        if not sheets:
+            raise NotCovered("no sheet to place the construction notes on")
+        named = _SHEETS.search(request)
+        on = [name for name in sheets if named and name in named.group(1)] or sheets
+        if len(on) != 1:
+            raise NotCovered("construction notes for more than one sheet")
+        lead, carry = carry, ""
+        noted = yield from _notes(request, on[0], own, layer_rows, layer("dims"),
+                                  state.get(on[0]), lead)
+        carry = noted["carry"]
+        done.append(noted["done"])
+
     return Turn(carry, [_q("submit", note=closing_note(done))])
 
 
@@ -4391,17 +5334,20 @@ class GroundedAgent(Agent):
         self._solver: Optional[Generator[Turn, List[dict], Turn]] = None
         self._phases: List[str] = []
         self._say = ""
+        self._salt = ""
 
     def reset(self, task: Task, level: str, mode: str) -> None:
         ttype = task_type(task.brief.deliverable.get("task_type", "plan-sheet"))
         self._phases = ttype.solution_phases()
         self._solver = None
         self._say = ""
+        #: the task's id, for the wording's dice only (``_voice``)
+        self._salt = str(task.task_id)
 
     def act(self, observation: dict):
         try:
             if self._solver is None:
-                self._solver = solve(observation["brief"], self._phases)
+                self._solver = solve(observation["brief"], self._phases, self._salt)
                 turn = next(self._solver)
             else:
                 turn = self._solver.send(observation["results"])
@@ -4460,6 +5406,11 @@ CHOICES = (MARGIN_IN, ROOM_IN, LETTERING_IN, MATCH_HALF_IN, FULL_ROWS) + CLEAR_S
 #: ... and, where a task leaves the sheet breaks to it, how far it keeps a match line from a
 #: curve point (its own line, so a change to the tuple above merges without touching this)
 CHOICES += (MATCH_CLEAR_FT,)
+#: ... and, for a sheet's construction notes: how far off its point a note is set, how far
+#: round the points the model's lettering is read, and the rows asked for at a time
+CHOICES += tuple(out for out, _same in NOTE_PLACES) + tuple(
+    float(abs(v)) for place in NOTE_MOVES for v in place) + (
+    NOTE_REACH_IN, NOTE_ROWS, NOTE_FEW, NOTE_SHOULDER, NOTE_NEAR_IN)
 #: a design point named by its index: the kind is the engine's word, the index a number seen
 _ANCHOR = re.compile(r"^(BEGIN|END|PI|PC|PT|BC|EC|MC|T|C|EQ)-(\d+)$")
 #: a sheet's number, as a layout left to the drafter counts on from the first (C-102)
@@ -4540,6 +5491,12 @@ class Seen:
             return True
         if any(rule(value, self) for rule in self.rules):
             return True
+        if "\n" in value:
+            # a note of several lines, as the task hands it over: the lines in their order,
+            # each on a line of its own (a brief indents them under where the note points)
+            lines = [re.escape(line) for line in value.split("\n")]
+            if re.search(r"(?m)^[ \t]*" + r"[ \t]*\n[ \t]*".join(lines) + r"[ \t]*$", self.text):
+                return True
         anchor = _ANCHOR.match(value)
         if anchor:  # the index has to be one the design showed: no standard names a curve
             return self.number(float(anchor.group(2)), standards=False)
@@ -4697,22 +5654,35 @@ def record_task(task: Task, level: str = "vague", out_root=None, agent: Optional
                      and not ungrounded and not blind and not behind)}
 
 
+def _record_entry(job: tuple) -> dict:
+    """One entry of a task set recorded: the row ``record`` keeps (what a worker process
+    runs)."""
+    from roaddraft.eval import taskset as tasksets
+    entry, level, out = job
+    task = tasksets.task_from_entry(entry)
+    missing = covers(task)
+    if missing:
+        return {"task_id": task.task_id, "task_type": entry["task_type"], "level": level,
+                "covered": False, "missing": missing, "kept": False}
+    return {"covered": True, **record_task(task, level, out_root=out, run_id=Path(out).name)}
+
+
 def record(taskset: str, out, level: str = "vague", limit: Optional[int] = None,
-           types: Optional[Iterable[str]] = None) -> dict:
+           types: Optional[Iterable[str]] = None, workers: int = 1) -> dict:
     """Record the grounded reference of every task of ``taskset`` the drafter
-    covers, under ``out``: the episode files and ``index.json``."""
+    covers, under ``out``: the episode files and ``index.json``.  ``workers``
+    above 1 shares the tasks among that many processes (a bulked sheet takes
+    half a minute to draw again); the rows keep the set's order either way."""
     from roaddraft.eval import taskset as tasksets
     out = Path(out)
-    rows: List[dict] = []
     entries = [e for e in tasksets.entries(taskset) if not types or e["task_type"] in set(types)]
-    for entry in entries[:limit]:
-        task = tasksets.task_from_entry(entry)
-        missing = covers(task)
-        if missing:
-            rows.append({"task_id": task.task_id, "task_type": entry["task_type"], "level": level,
-                         "covered": False, "missing": missing, "kept": False})
-            continue
-        rows.append({"covered": True, **record_task(task, level, out_root=out, run_id=out.name)})
+    jobs = [(entry, level, str(out)) for entry in entries[:limit]]
+    if workers > 1:
+        from roaddraft.eval.pools import process_pool
+        with process_pool(workers) as pool:
+            rows = list(pool.map(_record_entry, jobs, chunksize=1))
+    else:
+        rows = [_record_entry(job) for job in jobs]
     by_type: Dict[str, Counter] = {}
     for row in rows:
         tally = by_type.setdefault(row["task_type"], Counter())
@@ -4736,8 +5706,10 @@ def main(argv=None) -> int:
     parser.add_argument("--level", default="vague", choices=("vague", "explicit"))
     parser.add_argument("--type", action="append", dest="types")
     parser.add_argument("--limit", type=int)
+    parser.add_argument("--workers", type=int, default=1,
+                        help="processes to share the tasks among (default 1)")
     args = parser.parse_args(argv)
-    index = record(args.taskset, args.out, args.level, args.limit, args.types)
+    index = record(args.taskset, args.out, args.level, args.limit, args.types, args.workers)
     print(f"{args.taskset} at the {args.level} level: {index['tasks']} tasks, "
           f"{index['covered']} covered, {index['kept']} kept (scored 100, nothing ungrounded)")
     for ttype, tally in index["by_type"].items():
@@ -4756,7 +5728,7 @@ __all__ = ["COVERED", "NotCovered", "Turn", "GroundedAgent", "solve", "covers", 
            "stated_title", "stated_layout", "stated_open", "stated_revision", "numbers_in",
            "worked_sums",
            "STANDARDS",
-           "CHOICES"]
+           "CHOICES", "stated_notes", "WORDINGS", "reworded"]
 
 if __name__ == "__main__":
     sys.exit(main())

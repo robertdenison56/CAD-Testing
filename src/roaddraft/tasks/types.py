@@ -242,6 +242,65 @@ TRAIN_TASK_TYPES: Dict[str, TaskType] = {t.name: t for t in (
           ["layers", "reference", "sheet", "stationing", "bearings", "table", "north", "title"],
           "number the curves of the referenced base drawing's alignment on a finished sheet",
           basefile=["linework", "edges"], owns_design=False),
+    # a finished sheet's construction notes (2026-12-01, FIX_PLAN.md Stage 3 item 1): the seeded
+    # counterpart of ``real-construction-callouts``, which no seeded type was.  The sheet is
+    # finished, its line living in the attached base drawing, and carries callouts already;
+    # the task hands over a spread of notes, each with the station and offset its leader
+    # points at.  Only the bulk dial makes one (``tasks.bulk.NOTES_TYPE``)
+    _type("base-notes", ["notes"],
+          ["layers", "reference", "sheet", "stationing", "bearings", "callouts", "table", "north",
+           "title"],
+          "place a finished sheet's construction callouts, each note with its leader on the "
+          "point it calls out on the referenced base drawing's alignment",
+          basefile=["linework", "edges"], owns_design=False),
+    # the rest of a line's lettering jobs at a real sheet's size (2026-12-01, FIX_PLAN.md
+    # Stage 3 item 2): the seeded counterparts of ``real-alignment-data`` and
+    # ``real-curve-table``.  The sheet is finished but for the work asked: border, title
+    # block, north arrow and the paper's furniture are there
+    _type("base-alignment-data", ["ticks", "stations", "curve_points", "bearings", "callouts",
+                                  "table"],
+          ["layers", "reference", "sheet", "north", "title"],
+          "letter all the alignment data of the referenced base drawing's alignment on a "
+          "finished sheet", basefile=["linework", "edges"], owns_design=False),
+    _type("base-curve-table", ["table"],
+          ["layers", "reference", "sheet", "stationing", "bearings", "callouts", "north",
+           "title"],
+          "add the curve data table of the referenced base drawing's alignment to a finished "
+          "sheet", basefile=["linework", "edges"], owns_design=False),
+    # ... and of ``real-title-block``: the title block of a finished sheet on an agency's
+    # border, the fields a drafter fills given under the border's own names and the rest of
+    # the block (the seal, the plot stamp, the revisions) lettered already
+    _type("base-title-block", ["title"],
+          ["layers", "reference", "sheet", "stationing", "bearings", "callouts", "table",
+           "north"],
+          "fill in the title block of a finished sheet on an agency's border",
+          basefile=["linework", "edges"], owns_design=False),
+    # ... and of ``real-annotate-sheet``: the sheet set up on its border and blank, the
+    # base files attached at a real project's size, and everything on the sheet to do
+    _type("base-annotate-sheet", ["ticks", "stations", "curve_points", "bearings", "callouts",
+                                  "table", "north", "title"],
+          ["layers", "reference", "sheet"],
+          "annotate a blank, set-up sheet from scratch: the referenced base drawing's "
+          "alignment, the curve table, the north arrow and the title block",
+          basefile=["linework", "edges"], owns_design=False),
+    # ... and of ``real-sheet-setup``: the sheet file has its base files attached and the
+    # line lettered in the model, and no sheet yet.  (The counterpart of ``real-plan-sheet``
+    # is ``base-plan-sheet`` of ``HARD_TASK_TYPES``, which the bulk dial fits on one sheet)
+    _type("base-sheet-setup", ["sheet"],
+          ["layers", "reference", "stationing", "bearings", "callouts"],
+          "lay out a plan sheet on the lettered model of a sheet file whose design lives in "
+          "the attached base drawing", basefile=["linework", "edges"], owns_design=False),
+    # ... and of ``real-attach-reference``: the sheet is finished, lettering and all, but
+    # its base drawings (the design's and the survey's, two to four files) are not attached
+    _type("base-attach-reference", ["reference"],
+          ["layers", "sheet", "stationing", "bearings", "callouts", "table", "north", "title"],
+          "attach a finished sheet file's base drawings as references",
+          basefile=["linework", "edges"], owns_design=False),
+    # ... and of ``real-draw-alignment``: the task's own document is the project's design
+    # file (two lines in its design, the shoulders, slopes and drainage drawn, the survey's
+    # files attached), and one line's centerline is not drawn yet
+    _type("base-draw-alignment", ["linework"], ["layers", "reference", "edges"],
+          "draw one alignment of a project's design file, the file at a real one's size"),
 )}
 #: the training-only types that letter one piece of a referenced line (``tasks.bulk``)
 BASE_LETTER_TYPES: Tuple[str, ...] = ("base-stationing", "base-bearings", "base-callouts")

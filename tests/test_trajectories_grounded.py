@@ -47,8 +47,8 @@ def test_every_seeded_type_is_covered():
     assert grounded.covers(_task("pavement-widths")) == []
     assert grounded.covers(_hard("plan-sheet-pavement")) == []
     assert grounded.covers(_hard("create-plan-sheet")) == []
-    # a real sheet's construction callouts are not drafted yet
-    assert grounded.covers(_real("real-construction-callouts")) == ["notes"]
+    # a real sheet's construction callouts are drafted too (the notes phase, 2026-12-01)
+    assert grounded.covers(_real("real-construction-callouts")) == []
 
 
 @pytest.mark.parametrize("ttype", COVERED_TYPES)
@@ -242,15 +242,26 @@ def test_the_audit_flags_the_plain_oracle(ttype, tool):
 
 
 def test_the_drafter_is_handed_the_text_and_the_phases_and_nothing_else():
+    # (since 2026-12-01 also the task's id, which only throws the wording's dice: ``_voice``)
+    task = _task("bearings")
     agent = grounded.GroundedAgent()
-    agent.reset(_task("bearings"), "vague", "single")
+    agent.reset(task, "vague", "single")
     kept = {k: v for k, v in vars(agent).items() if v not in (None, "", [])}
-    assert kept == {"_phases": ["bearings"]}
+    assert kept == {"_phases": ["bearings"], "_salt": str(task.task_id)}
 
 
 def test_a_task_it_does_not_cover_ends_in_error_not_in_a_guess():
-    row = grounded.record_task(_real("real-construction-callouts"), "vague")
-    assert row["termination"] == "error" and "not covered" in row["error"] and not row["kept"]
+    # (until 2026-12-01 a real sheet's construction callouts were the phase it did not
+    # cover; now every phase is, so the case is work the task's text gives it nothing to
+    # go on for: the notes of a task that hands over none)
+    class Noter(grounded.GroundedAgent):
+        def reset(self, task, level, mode):
+            super().reset(task, level, mode)
+            self._phases = ["notes"]
+
+    row = grounded.record_task(_task("stationing"), "vague", agent=Noter())
+    assert row["termination"] == "error" and not row["kept"]
+    assert "NotCovered" in row["error"] and "hands over no construction notes" in row["error"]
 
 
 def test_stated_alignment_reads_the_points_as_easting_northing():
@@ -1085,8 +1096,11 @@ def test_a_label_along_a_tangent_is_judged_by_its_true_length_not_its_box():
     task = _train("D1-010011-cddea4aa1af3")
     episode = _run(task, "vague")
     doc = episode.session.doc
-    found = re.findall(r"The bearing at T-\d+, (TX-\d+) reads along T-\d+; .*? = ([\d.]+) ft long",
-                       _words(episode))
+    # the sentence in any of its three wordings (``grounded.WORDINGS``, since 2026-12-01)
+    found = [(m.group(1) or m.group(2), m.group(3)) for m in re.finditer(
+        r"(?:The bearing at T-\d+, (TX-\d+) (?:reads|runs) along T-\d+"
+        r"|Along T-\d+ reads the bearing at T-\d+, (TX-\d+)); .*? = ([\d.]+) ft long",
+        _words(episode))]
     assert len(found) == 4
     for tid, length in found:
         e = doc.model_entities[tid]

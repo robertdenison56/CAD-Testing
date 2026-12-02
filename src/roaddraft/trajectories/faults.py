@@ -616,8 +616,8 @@ def inject_set(src: Path, taskset: str, out: Path, jobs: int = 1, limit: Optiona
     jobs_list = [(str(p), taskset, str(out)) for p in paths]
     started = time.time()
     if jobs > 1 and len(jobs_list) > 1:
-        from multiprocessing import get_context
-        with get_context("spawn").Pool(jobs) as pool:
+        from roaddraft.eval.pools import spawn_pool
+        with spawn_pool(jobs) as pool:
             rows = pool.map(_inject_job, jobs_list, chunksize=4)
     else:
         rows = [_inject_job(j) for j in jobs_list]
