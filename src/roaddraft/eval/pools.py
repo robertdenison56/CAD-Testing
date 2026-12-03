@@ -9,6 +9,11 @@ watches its parent and ends the worker once the parent is gone.
 
 ``process_pool(n)`` is a ``ProcessPoolExecutor``; ``spawn_pool(n)`` a ``multiprocessing``
 pool with the spawn start method.  Both are used as context managers, as before.
+
+Both also go through the memory guard (``roaddraft.memguard``, added later on Dec 1): the
+pool waits until there is memory to start, takes only the workers that fit (``--workers 5``
+may run fewer), and a watcher pauses the run, and at the last ends it, before the Mac runs
+out of memory.
 """
 from __future__ import annotations
 
@@ -30,13 +35,23 @@ def _watch_parent(parent: int) -> None:
     threading.Thread(target=watch, name="parent-watch", daemon=True).start()
 
 
+def _ready(workers: int) -> int:
+    """Wait for memory to start, start this job's watcher, and the workers that fit."""
+    from roaddraft import memguard
+    memguard.wait_for_memory()
+    memguard.guard()
+    return memguard.fit_workers(workers)
+
+
 def process_pool(workers: int) -> ProcessPoolExecutor:
-    """A ``ProcessPoolExecutor`` of ``workers`` processes that end with this one."""
-    return ProcessPoolExecutor(max_workers=workers, initializer=_watch_parent,
+    """A ``ProcessPoolExecutor`` of up to ``workers`` processes that end with this one."""
+    return ProcessPoolExecutor(max_workers=_ready(workers), initializer=_watch_parent,
                                initargs=(os.getpid(),))
 
 
 def spawn_pool(jobs: int):
-    """A spawn-method ``multiprocessing`` pool of ``jobs`` processes that end with this one."""
+    """A spawn-method ``multiprocessing`` pool of up to ``jobs`` processes that end with this
+    one."""
     from multiprocessing import get_context
-    return get_context("spawn").Pool(jobs, initializer=_watch_parent, initargs=(os.getpid(),))
+    return get_context("spawn").Pool(_ready(jobs), initializer=_watch_parent,
+                                     initargs=(os.getpid(),))
