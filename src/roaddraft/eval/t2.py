@@ -6,11 +6,13 @@ This module plans a round's manifest from a checkpoint's finished run.  The
 keep rule is the converter's (``trajectories.conversations``, ``rollouts``);
 the runbook is ``benchmarks/training/T2.md``.
 
-**What a T2 task is.**  The same kind of task the eight D1 training sets hold,
+**What a T2 task is.**  The same kind of task the D1 training sets hold,
 built by their own entry builders (``eval.taskset``) on a seed none of them
 draws.  A *cell* is a training flavour and a task type: ``plain`` (``d1-train``),
-``hard``, ``twist``, ``crowd``, ``revise``, ``twist-widths``, ``revise-base``
-and ``breaks``, each over the types its dials cycle through (42 cells).  A
+``hard``, ``twist``, ``crowd``, ``revise``, ``twist-widths``, ``revise-base``,
+``breaks``, ``bulk`` (2026-11-25), ``notes`` and ``bulk-jobs`` (2026-12-02, the
+bulked sheets of Stage 3), each over the types its dials cycle through and its
+manifest holds (54 cells).  A
 cell's ``k``-th task takes the ``k``-th index of its set's dial cycle that
 dials the cell's type, so the curve count, the equation, the sheet count, the
 twist and the kind of revision turn as they do in the set.
@@ -101,6 +103,10 @@ FLAVOURS: Tuple[Flavour, ...] = (
             tasksets._revise_base_entry),
     Flavour("breaks", "d1-train-breaks", tasksets.breaks_dials, tasksets._breaks_entry),
     Flavour("bulk", "d1-train-bulk", tasksets.bulk_dials, tasksets._bulk_entry),
+    # Stage 3's bulked sets (2026-12-02): a seed whose sheet makes no task of the type is
+    # skipped, as any cell's is
+    Flavour("notes", "d1-train-notes", tasksets.notes_dials, tasksets._notes_entry),
+    Flavour("bulk-jobs", "d1-train-bulk-jobs", tasksets.jobs_dials, tasksets._jobs_entry),
 )
 FLAVOUR = {f.name: f for f in FLAVOURS}
 assert {f.taskset for f in FLAVOURS} == set(tasksets.TRAIN_NAMES), "a training set has no T2 flavour"
@@ -126,7 +132,7 @@ def nth_index(flavour: str, task_type: str, k: int) -> int:
 
 
 def base_counts() -> Dict[Cell, int]:
-    """Tasks of each cell in the eight D1 training manifests, in the flavours'
+    """Tasks of each cell in the D1 training manifests, in the flavours'
     order and each flavour's types by name: the mix a round keeps where the run
     says nothing.  A type a set's dials name and its manifest never holds is
     no cell."""

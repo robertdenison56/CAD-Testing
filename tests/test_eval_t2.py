@@ -20,7 +20,16 @@ from roaddraft.eval.runner import RunSpec, run
 from roaddraft.trajectories import conversations as cv
 
 NAME = "d1-train-t2-r1"
-SIZE = 48
+#: the flavours of the round the CLI plans, builds and runs below: all but Stage 3's two
+#: bulked sets, whose nine cells would add a quarter of an hour of drawing bulked sheets
+#: (``bulk`` keeps a bulked flavour in the round); those two have a test of their own
+STAGE_3 = ("notes", "bulk-jobs")
+ROUND_FLAVOURS = [f.name for f in t2.FLAVOURS if f.name not in STAGE_3]
+#: a round with one task of every one of its cells and three by weight
+SIZE = len([c for c in t2.base_counts() if c[0] in ROUND_FLAVOURS]) + 3
+#: the flavours whose entries are bulked sheets
+BULKED = ("bulk",) + STAGE_3
+FLAVOUR_ARGS = [a for f in ROUND_FLAVOURS for a in ("--flavour", f)]
 
 
 def _fake_run(root: Path, run_id: str, taskset, rows, tasksets_root=None) -> Path:
@@ -72,11 +81,14 @@ def _mixed(entry) -> float:
 def test_every_training_set_is_a_flavour_and_every_cell_is_dialed_by_its_own_set():
     assert [f.taskset for f in t2.FLAVOURS] == list(tasksets.TRAIN_NAMES)
     base = t2.base_counts()
-    # (45 since 2026-11-25: the three bulked types of d1-train-bulk)
-    assert len(base) == 45 and sum(base.values()) == sum(
+    # (45 since 2026-11-25: the three bulked types of d1-train-bulk; 54 since 2026-12-02:
+    # d1-train-notes' one type and d1-train-bulk-jobs' eight)
+    assert len(base) == 54 and sum(base.values()) == sum(
         len(tasksets.load(n)["tasks"]) for n in tasksets.TRAIN_NAMES)
     assert {t for f, t in base if f == "bulk"} == set(tasksets.bulk_dials(i)["task_type"]
                                                       for i in range(3))
+    assert {t for f, t in base if f == "notes"} == {"base-notes"}
+    assert {t for f, t in base if f == "bulk-jobs"} == set(tasksets.BULK_JOB_TYPES)
     assert {t for f, t in base if f == "plain"} == set(tasksets.SEEDED_TYPES)
     assert {t for f, t in base if f == "twist"} == set(tasksets.TWIST_TYPES)
     assert {t for f, t in base if f == "breaks"} == {"plan-sheet-breaks"}
@@ -252,10 +264,10 @@ def planned(tmp_path_factory):
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
         assert main(["t2", "plan", str(run_dir), "--round", "1", "--size", str(SIZE), "--dry-run",
-                     "--root", str(root)]) == 0
+                     "--root", str(root), *FLAVOUR_ARGS]) == 0
         assert not root.exists()   # a dry run builds and writes nothing
         assert main(["t2", "plan", str(run_dir), "--round", "1", "--size", str(SIZE),
-                     "--root", str(root)]) == 0
+                     "--root", str(root), *FLAVOUR_ARGS]) == 0
     return {"root": root, "run_dir": run_dir, "manifest": tasksets.load(NAME, root),
             "printed": out.getvalue(), "tmp": tmp}
 
@@ -276,7 +288,7 @@ def test_the_cli_prints_the_type_table_and_writes_the_manifest(planned):
     record = m["t2"]
     assert (record["round"], record["size"], record["floor"]) == (1, SIZE, t2.FLOOR)
     assert record["runs"][0]["run_id"] == "ckpt-d1-dev" and record["observed"]["episodes"] == 50
-    assert record["cells"] == t2.plan(_observed(_mixed), 1, SIZE)["cells"]
+    assert record["cells"] == t2.plan(_observed(_mixed), 1, SIZE, flavours=ROUND_FLAVOURS)["cells"]
     # nothing of this checkout's own task sets was written or changed
     assert tasksets.t2_names() == [] or all(t2.check(n) == [] for n in tasksets.t2_names())
 
@@ -288,7 +300,8 @@ def test_the_manifest_holds_the_planned_mix_as_the_training_sets_tasks(planned):
     want = {(c["flavour"], c["task_type"]): c["count"] for c in m["t2"]["cells"]}
     assert Counter((e["flavour"], e["task_type"]) for e in tasks) == Counter(want)
     # the cells take turns, so a run cut short with --limit still meets every cell
-    assert len({(e["flavour"], e["task_type"]) for e in tasks[:42]}) == 42
+    cells = len(m["t2"]["cells"])
+    assert len({(e["flavour"], e["task_type"]) for e in tasks[:cells]}) == cells
     # each flavour's entries are its training set's kind of entry
     for e in tasks:
         f = e["flavour"]
@@ -296,7 +309,7 @@ def test_the_manifest_holds_the_planned_mix_as_the_training_sets_tasks(planned):
         assert bool(e.get("crowd")) == (f == "crowd")
         assert (e.get("revise") in ("radius", "pi", "station")) == (f == "revise")
         assert str(e.get("revise", "")).startswith("base-") == (f == "revise-base")
-        assert bool(e.get("bulk")) == (f == "bulk")
+        assert bool(e.get("bulk")) == (f in BULKED)
         assert set(e) <= {"seed", "curves", "equations", "task_type", "sheets", "task_id", "twist",
                           "crowd", "revise", "bulk", "dialed", "flavour"}
         assert "sheet_id" not in e and "probe" not in e
@@ -310,7 +323,8 @@ def test_the_manifest_holds_the_planned_mix_as_the_training_sets_tasks(planned):
 
 def test_the_manifest_is_rebuilt_the_same_from_its_own_record(planned):
     m, root = planned["manifest"], planned["root"]
-    again = t2.build(NAME, t2.plan(m["t2"]["observed_cells"], 1, SIZE), m["t2"]["runs"])
+    again = t2.build(NAME, t2.plan(m["t2"]["observed_cells"], 1, SIZE, flavours=ROUND_FLAVOURS),
+                     m["t2"]["runs"])
     assert t2.text(again) == tasksets.manifest_path(NAME, root).read_text()
     assert t2.check(NAME, root) == []
     assert main(["t2", "check", "--root", str(root)]) == 0
@@ -391,6 +405,21 @@ def test_a_round_its_seeds_cannot_fill_says_so(planned, monkeypatch):
         t2.build(NAME, p)
 
 
+def test_stage_3s_bulked_sets_plan_and_build_as_flavours():
+    """d1-train-notes and d1-train-bulk-jobs (2026-12-02) are flavours like any other: their
+    cells plan from their manifests, and a small round of them builds entries of their sets'
+    kind that rebuild to their ids (two tasks: the round above leaves them out for time)."""
+    p = t2.plan(_observed(_mixed), 1, 2, flavours=list(STAGE_3))
+    assert {(c["flavour"], c["task_type"]) for c in p["cells"]} == (
+        {("notes", "base-notes")} | {("bulk-jobs", t) for t in tasksets.BULK_JOB_TYPES})
+    m = t2.build(NAME, p)
+    assert len(m["tasks"]) == 2 and {e["flavour"] for e in m["tasks"]} <= set(STAGE_3)
+    for e in m["tasks"]:
+        assert e["bulk"] is True and e["sheets"] == 1 and not e["equations"]
+        assert (e["flavour"], e["task_type"]) in {(c["flavour"], c["task_type"]) for c in p["cells"]}
+        assert tasksets.task_from_entry(e).task_id == e["task_id"]
+
+
 # ------------------------------------------------------------ running it, and the keep rule
 
 @pytest.fixture(scope="module")
@@ -421,7 +450,7 @@ def test_eval_run_takes_the_manifest_and_the_oracle_scores_100_the_null_agent_no
     assert {(r["flavour"], r["task_type"]) for r in seen["cells"]} == {
         (c["flavour"], c["task_type"]) for c in planned["manifest"]["t2"]["cells"]}
     assert seen["runs"][0]["episodes"] == 2 * SIZE and seen["runs"][0]["misses"] == SIZE
-    nxt = t2.plan(seen["cells"], 2, 100)
+    nxt = t2.plan(seen["cells"], 2, 100, flavours=ROUND_FLAVOURS)
     assert {c["source"] for c in nxt["cells"]} == {"run"} and nxt["seeds"] == [22000, 22999]
 
 
