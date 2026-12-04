@@ -454,6 +454,27 @@ In the order I would build it. No tool definition changes, so the pin stands.
   session's data coming into main); faulted copies of the new sets; items 4 and 5 (PC nights, need the new
   pin); `d1-real-held`; the lean copy and the mix (built in other sessions' branches, not merged).
 
+**Brought together 2026-12-03** (Robert: "Yes, both"). The three sessions' work is merged into main, each
+from its own branch: the training sheets' notes and the real catalogue (`cf7a5913`), the trainer's draw and
+mix (`e2120997`), the lean copy (`7b644051`). The 165 tests the merges touch pass.
+
+- *The real training set with its notes.* `d1-train-real` is 212 tasks (172 before): 20 construction-callout
+  tasks and 20 whole jobs are new, and five ids changed with the rebuilt sheets. The drafter records 210 at
+  100: every type whole but the callouts, 18 of 20 (one sheet has a note with no clear place, one runs out
+  of calls). The whole jobs, which place the notes after drafting the sheet, record 20 of 20.
+- *The reference drafter on the real practice sets* (the check below; it reads practice sheets only):
+  19 of 33 at 100 with a clean audit, 13 of 24 on `d1-real-dev` and 6 of 9 on `d1-real-dev-b`. It was 4 of
+  24 on Nov 25. What it still misses: the title block (0 of 3: the request states two fields and the check
+  wants every field of the border filled), sheet set-up (0 of 4: "the stretch falls off the paper from where
+  the view was started"), the blank sheet and the whole plan sheet (0 of 2 each, short on the title block
+  alone at 96 to 97), a table on a crowded sheet (2), one bearing. Construction callouts 3 of 3.
+- *Counts a type.* Every real type has 111 or more recorded conversations when its bulk counterpart is
+  counted (the title block fewest, the callouts 395 on bulk sheets and 18 on real ones). Five seeded types
+  stand at 75 to 78, as they did before this stage: draw-alignment, layer-setup, pavement-edges,
+  attach-reference, create-alignment (`d1-train` alone holds them).
+- *Kept sheets.* The mark that says which drawn sheets may be read back leaves the memory guard out, as it
+  leaves the recorders out: adding that module on Dec 1 had set 1,800 drawn sheets aside.
+
 Done when, all free:
 
 | check | target |
@@ -463,6 +484,20 @@ Done when, all free:
 | distinct assistant turns, names and numbers masked | 25% or more (7.4% today) |
 | the commonest first turn | under 10% of conversations (80% today) |
 | no conversation of a held-out sheet in training | a failing test |
+
+Where the checks stand, 2026-12-03, on the recording in `results/grounded-3` (converted to
+`results/training-3`: 6,294 references in twelve sets and 5,966 faulted copies of them, 12,260 conversations):
+
+| check | stands at |
+|---|---|
+| 100 training tasks a type | the 12 real types: 111 to 413 with their bulk counterparts. 11 of the 16 seeded types; five stand at 75 to 78 |
+| the reference drafter on the 33 real practice tasks | 19 at 100 (target 30) |
+| distinct assistant turns | 20.7% (15,713 of 75,901; target 25%) |
+| the commonest first turn | 7.0% of conversations (439 of 6,294; sixteen openings, 365 to 439 each) |
+| no conversation of a held-out sheet | the draw's own test, in main since the merge |
+
+Not met: the drafter on real sheets, the distinct turns, five seeded types. Met: the first turn, the real
+types' counts, the held-out sheets.
 
 ### Stage 4. Choose the recipe (about $30, needs a go)
 

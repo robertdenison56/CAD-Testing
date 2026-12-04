@@ -1264,15 +1264,16 @@ _CODE_MARK: Optional[str] = None
 
 def _code_mark() -> str:
     """A mark of the code a generated task depends on: every module of the package but
-    the recorders' and this one's own (``trajectories``, ``eval``).  A kept task is read
-    back only under the mark it was drawn under."""
+    the recorders' and this one's own (``trajectories``, ``eval``) and the memory guard
+    (``memguard``, which draws nothing: adding it on 2026-12-01 must not throw away 1,800
+    drawn sheets).  A kept task is read back only under the mark it was drawn under."""
     global _CODE_MARK
     if _CODE_MARK is None:
         root = REPO / "src" / "roaddraft"
         digest = hashlib.sha1()
         for path in sorted(root.rglob("*.py")):
             rel = path.relative_to(root).as_posix()
-            if rel.startswith(("trajectories/", "eval/")):
+            if rel.startswith(("trajectories/", "eval/")) or rel == "memguard.py":
                 continue
             digest.update(rel.encode())
             digest.update(hashlib.sha1(path.read_bytes()).digest())
