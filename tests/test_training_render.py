@@ -248,3 +248,372 @@ def test_a_sequence_past_the_limit_or_without_a_target_does_not_train():
     assert [r["id"] for r in lora.usable(rows)] == ["a#0"]
     st = lora.stats(rows, [{"id": "a"}, {"id": "b"}])
     assert (st["kept"], st["dropped_too_long"], st["dropped_untrained"], st["tokens"], st["longest"]) == (1, 1, 1, 10, 10)
+
+
+# ------------------------------------------------------------ the draw (FIX_PLAN.md Stage 3, item 7)
+
+SEEDED = ("annotate-base", "annotate-sheet", "attach-reference", "bearings", "create-alignment", "curve-callouts",
+          "curve-table", "draw-alignment", "layer-setup", "pavement", "pavement-edges", "pavement-widths",
+          "plan-sheet", "sheet-setup", "stationing", "title-block")
+REAL = ("real-alignment-data", "real-annotate-sheet", "real-attach-reference", "real-bearings", "real-callouts",
+        "real-construction-callouts", "real-curve-table", "real-draw-alignment", "real-plan-sheet",
+        "real-sheet-setup", "real-stationing", "real-title-block")
+#: the 21 real training sheets: four of them are held out
+REAL_SHEETS = tuple(f"PPM-{n}" for n in range(128, 151) if n not in (141, 143))
+HELD = ("PPM-128", "PPM-145", "PPM-147", "PPM-149")
+MIX = {"size": 200, "source": {"seeded": 0.4, "bulk": 0.25, "real": 0.35}}
+
+
+def _task(task, taskset, task_type, real=False, text="", faults=True):
+    """The copies of one task as the converter writes them: a reference at
+    each level, each with a faulted copy."""
+    out = []
+    for level in ("vague", "explicit"):
+        for broken in ((False, True) if faults else (False,)):
+            header = {"task_id": task, "taskset": taskset, "task_type": task_type, "level": level,
+                      "seed": 0 if real else int(task.split("-")[1]),
+                      "generator_version": "real-v1" if real else "d1-v6"}
+            if broken:
+                header["injected"] = [{"kind": "argument_dropped"}]
+            out.append({"id": f"{task}.{level}" + (".faults" if broken else ""), "header": header,
+                        "_file": f"{taskset}-{level}" + ("-faults" if broken else "") + ".jsonl",
+                        "messages": [{"role": "user", "content": text}]})
+    return out
+
+
+def _data():
+    """``(conversations, sheet by task id)``: ten seeded tasks of each of the
+    16 seeded eval types and of one training-only type, 60 bulk tasks, and
+    one real task of each of the 12 real types on each of the 21 sheets,
+    whose text names its sheet as a real sheet's file does."""
+    convs, sheets = [], {}
+    for k, ty in enumerate(SEEDED + ("plan-sheet-breaks",)):
+        for i in range(10):
+            convs += _task(f"D1-{10000 + 10 * k + i}-aaa", "d1-train", ty)
+    for i in range(60):
+        base = ("base-stationing", "base-bearings", "base-callouts")[i % 3]
+        convs += _task(f"D1-{26000 + i}-bbb", "d1-train-bulk", base, text="SR 260 WIDENING")
+    for s, sheet in enumerate(REAL_SHEETS):
+        for t, ty in enumerate(REAL):
+            task = f"D1-000000-{s:04x}{t:04x}"
+            sheets[task] = sheet
+            convs += _task(task, "d1-train-real", ty, real=True, text=f"Caltrans PPM {sheet}: STAGE 3 TH-5")
+    return convs, sheets
+
+
+def test_a_mix_is_met_share_by_share_and_the_report_says_so():
+    from collections import Counter
+    lora = _script("training_lora")
+    convs, sheets = _data()
+    kept, _ = lora.without_held_out(convs, sheets)
+    spec = lora.check_mix(dict(MIX, type={"real-construction-callouts": 0.06, "plan-sheet-breaks": 0}, faulted=0.25))
+    picked, report = lora.draw(kept, spec, seed=3407)
+    assert report["unmet"] == [] and len(picked) == 200
+    assert {s: (k["wanted"], k["got"]) for s, k in report["sources"].items()} == \
+        {"seeded": (80, 80), "bulk": (50, 50), "real": (70, 70)}
+    assert 2 * report["sheets"]["got"] >= 200                         # bulk and real sheets: at least half
+    types = Counter(c["header"]["task_type"] for c in picked)
+    assert types["real-construction-callouts"] == 12 and types["plan-sheet-breaks"] == 0   # as the spec lists them
+    assert set(lora.EVAL_TYPES) <= set(types)                         # every eval type is in the draw
+    assert report["eval_types"] == {"of": 28, "in_the_draw": 28, "missing": [], "by_counterpart_only": []}
+    # the types the spec does not list share what is left of their source evenly
+    assert {types[ty] for ty in SEEDED} == {5}
+    rest = [types[ty] for ty in REAL if ty != "real-construction-callouts"]
+    assert sum(rest) == 58 and max(rest) - min(rest) <= 1
+    assert sorted(types[ty] for ty in ("base-stationing", "base-bearings", "base-callouts")) == [16, 17, 17]
+    assert report["faulted"]["got"] == 50 == sum(1 for c in picked if lora.is_faulted(c))
+    row = next(t for t in report["types"] if t["type"] == "real-construction-callouts")
+    assert (row["share"], row["wanted"], row["got"], row["tasks"]) == (0.06, 12, 12, 17)
+
+
+def test_a_draw_takes_one_copy_of_a_task_at_a_level_drawn_at_random():
+    from collections import Counter
+    lora = _script("training_lora")
+    convs, sheets = _data()
+    kept, _ = lora.without_held_out(convs, sheets)
+    for spec in (None, lora.check_mix(MIX)):
+        picked, report = lora.draw(kept, spec, seed=3407)
+        keys = [lora.task_key(c) for c in picked]
+        assert len(keys) == len(set(keys)) == (200 if spec else len({lora.task_key(c) for c in kept}))
+        levels = Counter(c["header"]["level"] for c in picked)
+        assert set(levels) == {"vague", "explicit"} and min(levels.values()) > 0.4 * len(picked)
+        # a faulted copy for a third at most: here every task has one, so a third exactly
+        assert sum(1 for c in picked if lora.is_faulted(c)) == len(picked) // 3 == report["faulted"]["got"]
+        # the same seed draws the same copies whatever the order of the files, another seed others
+        assert [c["id"] for c in lora.draw(kept[::-1], spec, seed=3407)[0]] == [c["id"] for c in picked]
+        assert [c["id"] for c in lora.draw(kept, spec, seed=1)[0]] != [c["id"] for c in picked]
+    # no faulted copy read, and one level only: every task at that level, none faulted
+    vague = [c for c in kept if not lora.is_faulted(c) and c["header"]["level"] == "vague"]
+    picked, report = lora.draw(vague, None, seed=3407)
+    assert report["faulted"]["got"] == 0 and report["levels"] == {"vague": len(vague)} and len(picked) == len(vague)
+
+
+def test_two_copies_a_draw_cannot_tell_apart_stop_it():
+    lora = _script("training_lora")
+    convs = _task("D1-10000-aaa", "d1-train", "bearings")
+    with pytest.raises(SystemExit, match="two copies of seed:10000"):
+        lora.draw(convs + [dict(convs[0], _file="d1-train-b-vague.jsonl")], None, seed=0)
+    with pytest.raises(SystemExit, match="two tasks under one key"):
+        lora.draw(convs + _task("D1-10000-ccc", "d1-train-b", "stationing"), None, seed=0)
+
+
+def test_a_share_the_data_cannot_meet_stops_the_draw_with_nothing_to_train_on():
+    lora = _script("training_lora")
+    convs, sheets = _data()
+    kept, _ = lora.without_held_out(convs, sheets)
+
+    def unmet(spec, data=kept):
+        picked, report = lora.draw(data, lora.check_mix(spec), seed=3407)
+        assert (picked == []) == bool(report["unmet"])                # nothing is handed on from a draw that fell short
+        return report["unmet"]
+
+    assert unmet(MIX) == []
+    # a source with fewer tasks than its share (60 bulk tasks)
+    short = unmet(dict(MIX, source={"seeded": 0.25, "bulk": 0.5, "real": 0.25}))
+    assert short == ["source bulk: wanted 100 (0.5 of 200), the data holds 60 task(s) it can take: that share "
+                     "allows a draw of 120 at most"]
+    # a type with fewer tasks than the share the spec lists (17 construction-callout tasks)
+    assert unmet(dict(MIX, type={"real-construction-callouts": 0.1})) == \
+        ["type real-construction-callouts: wanted 20 (0.1 of 200), the data holds 17 task(s) of it"]
+    # an eval type the data does not hold
+    no_notes = [c for c in kept if c["header"]["task_type"] != "real-construction-callouts"]
+    assert unmet(MIX, no_notes) == ["eval type real-construction-callouts is not in the draw: the data holds no "
+                                    "task of it or of base-notes, its counterpart on a bulked sheet"]
+    # more faulted copies than the tasks drawn have
+    assert unmet(dict(MIX, faulted=0.25), [c for c in kept if not lora.is_faulted(c)]) == \
+        ["faulted copies: wanted 50 (0.25 of 200), 0 of the tasks drawn have one at their level"]
+    # a source without a share takes its eval types out of the draw, and so does a draw too small to show them
+    # (the bulked sheets of this data show three real types by their counterparts, whatever real sheets get)
+    assert sum("has no share" in why for why in unmet(dict(MIX, size=40, source={"bulk": 1.0}))) == 16 + (12 - 3)
+    small = unmet(dict(MIX, size=20))                                 # 8 seeded places, 7 real ones
+    assert sum("fewer places than types" in why for why in small) == (16 - 8) + 4
+    assert any(why.startswith("eval type real-title-block ") for why in small)
+    assert not any(why.startswith("eval type real-stationing ") for why in small)
+
+
+def test_a_draw_that_meets_its_mix_meets_every_share_exactly():
+    # random specs: each either stops with nothing handed on, or gives every share its whole places
+    import random
+    from collections import Counter
+    lora = _script("training_lora")
+    convs, sheets = _data()
+    kept, _ = lora.without_held_out(convs, sheets)
+    room = Counter((t["source"], t["type"]) for t in lora.tasks_of(kept))
+    rng, met = random.Random(7), 0
+    for _ in range(400):
+        seeded = rng.randint(1, 10)                                   # in twentieths: a half at most
+        bulk = rng.randint(1, 19 - seeded)
+        listed = rng.sample(sorted(SEEDED + REAL), rng.randint(0, 2))
+        spec = {"size": rng.choice([40, 57, 100, 123, 200]),
+                "source": {"seeded": seeded / 20, "bulk": bulk / 20, "real": (20 - seeded - bulk) / 20},
+                "type": {ty: rng.choice([0.01, 0.02, 0.05]) for ty in listed}}
+        if rng.random() < 0.5:
+            spec["faulted"] = rng.choice([0, 0.1, 0.25, 0.3333])
+        size, seed = spec["size"], rng.randint(0, 9)
+        picked, report = lora.draw(kept, lora.check_mix(spec), seed)
+        if report["unmet"]:
+            assert picked == []
+            continue
+        met += 1
+        assert len(picked) == size == len({lora.task_key(c) for c in picked})
+        sources = Counter(lora.source_of(c) for c in picked)
+        assert {s: sources[s] for s in lora.SOURCES} == lora._quotas(size, spec["source"])
+        assert 2 * (sources["bulk"] + sources["real"]) >= size
+        types = Counter(c["header"]["task_type"] for c in picked)
+        cells = Counter((lora.source_of(c), c["header"]["task_type"]) for c in picked)
+        assert all(any(cells[cell] for cell in lora.shows(ty)) for ty in lora.EVAL_TYPES)
+        assert all(types[ty] == lora._whole(share, size) for ty, share in spec["type"].items())
+        faulted = sum(1 for c in picked if lora.is_faulted(c))
+        assert faulted == min(lora._whole(spec.get("faulted", 1), size), size // 3)
+        for s in lora.SOURCES:                                         # the types not listed: evenly, as far as they go
+            free = {ty: types[ty] for (src, ty) in room if src == s and ty not in spec["type"]}
+            short = [n for ty, n in free.items() if n < room[(s, ty)]]
+            assert not short or max(free.values()) - min(short) <= 1
+        assert [c["id"] for c in lora.draw(kept[::-1], spec, seed)[0]] == [c["id"] for c in picked]
+    assert 100 < met < 300                                             # both outcomes are exercised
+
+
+@pytest.mark.parametrize("change, why", [
+    ({"source": {"seeded": 0.6, "bulk": 0.2, "real": 0.2}}, "they take at least 0.5"),
+    ({"source": {"seeded": 0.3, "bulk": 0.3, "real": 0.3}}, "add to 0.9, not 1"),
+    ({"source": {"seeded": 0.3, "bulk": 0.4, "real": 0.3, "probe": 0.0}}, "probe"),
+    ({"faulted": 0.4}, "a third of the tasks at most"),
+    ({"type": {"bearings": 0}}, "every eval task type is in a draw"),
+    ({"type": {"bearings": 0.7, "stationing": 0.7}}, "more than the draw"),
+    ({"size": 0}, "size is 0"),
+    ({"sizes": 800}, "sizes"),
+])
+def test_a_mix_spec_that_breaks_a_rule_is_refused(change, why):
+    lora = _script("training_lora")
+    with pytest.raises(SystemExit, match=why):
+        lora.check_mix(dict(MIX, **change))
+
+
+def test_a_real_type_is_shown_by_its_counterpart_on_a_bulked_sheet():
+    lora = _script("training_lora")
+    convs, sheets = _data()
+    kept, _ = lora.without_held_out(convs, sheets)
+    # no construction callouts on the real sheets, and the notes of 12 bulked sheets
+    notes = [c for i in range(12) for c in _task(f"D1-{27000 + i}-ccc", "d1-train-notes", "base-notes")]
+    data = [c for c in kept if c["header"]["task_type"] != "real-construction-callouts"] + notes
+    picked, report = lora.draw(data, lora.check_mix(MIX), seed=3407)
+    assert report["unmet"] == [] and len(picked) == 200
+    assert report["eval_types"] == {"of": 28, "in_the_draw": 28, "missing": [],
+                                    "by_counterpart_only": ["real-construction-callouts"]}
+    row = next(t for t in report["types"] if t["type"] == "base-notes")
+    assert (row["source"], row["stands_for"], row["got"]) == ("bulk", "real-construction-callouts", 12)
+    assert "by a bulked sheet's counterpart only: real-construction-callouts" in lora.format_draw(
+        {"seed": 3407, "mix_file": "mix.json", "mix": MIX, "read": {"conversations": 0, "tasks": 0},
+         "held_out": {"sheets": {}, "tasks": 0, "conversations": 0},
+         "validation": {"fraction": 0, "tasks": 0, "scored": 0}, "draw": report, "unmet": [],
+         "conversations": 200, "ids_sha256": "0" * 64})
+    # a spec that lists the real type holds the draw to real sheets
+    _, report = lora.draw(data, lora.check_mix(dict(MIX, type={"real-construction-callouts": 0.01})), seed=3407)
+    assert report["unmet"] == ["type real-construction-callouts: wanted 2 (0.01 of 200), the data holds no task of it"]
+    # the counterpart counts on a bulked sheet only: the hard seeded type of the same name does not
+    hard = [c for i in range(12) for c in _task(f"D1-{12000 + i}-ddd", "d1-train-hard", "base-plan-sheet")]
+    no_plan = [c for c in kept if c["header"]["task_type"] != "real-plan-sheet"] + hard
+    assert {lora.source_of(c) for c in hard} == {"seeded"}
+    assert lora.draw(no_plan, lora.check_mix(MIX), seed=3407)[1]["unmet"] == [
+        "eval type real-plan-sheet is not in the draw: the data holds no task of it or of base-plan-sheet, its "
+        "counterpart on a bulked sheet"]
+
+
+def test_a_bulked_sheet_is_told_by_its_set_and_every_real_type_has_a_counterpart():
+    from roaddraft.eval import taskset
+    from roaddraft.tasks.types import BASE_LETTER_TYPES, REAL_TASK_TYPES
+    lora = _script("training_lora")
+    source = lambda name: lora.source_of({"id": "x.vague", "header": {"taskset": name, "seed": 1}})  # noqa: E731
+    assert {source(name) for name in ("d1-train-bulk", "d1-train-notes", "d1-train-bulk-jobs")} == {"bulk"}
+    assert {source(name) for name in ("d1-train", "d1-train-hard", "train-qa")} == {"seeded"}
+    # the trainer's list is the sets whose manifests mark their sheets bulked, entry by entry
+    for name in taskset.TRAIN_NAMES:
+        path = taskset.TASKSETS_DIR / f"{name}.json"
+        if path.exists():
+            bulked = {bool(entry.get("bulk")) for entry in json.loads(path.read_text(encoding="utf-8"))["tasks"]}
+            assert bulked == {name in lora.BULK_SETS}, name
+    assert "d1-train-bulk" in taskset.TRAIN_NAMES
+    assert sorted(lora.BULK_COUNTERPART) == sorted(REAL_TASK_TYPES)
+    assert set(BASE_LETTER_TYPES) <= set(lora.BULK_COUNTERPART.values())
+    assert len(set(lora.BULK_COUNTERPART.values())) == 12
+
+
+def test_the_sample_mix_spec_reads():
+    lora = _script("training_lora")
+    spec = lora.read_mix(REPO / "benchmarks" / "training" / "mix" / "sample.json")
+    assert spec["size"] == 800 and sum(spec["source"][s] for s in lora.SHEET_SOURCES) >= 0.5
+
+
+def test_no_conversation_of_a_held_out_sheet_reaches_training():
+    lora = _script("training_lora")
+    convs, sheets = _data()
+    held = {task for task, sheet in sheets.items() if sheet in HELD}
+    assert lora.HELD_OUT_SHEETS == HELD and len(held) == 4 * 12
+    kept, out = lora.without_held_out(convs, sheets)
+    assert out["tasks"] == 48 and out["conversations"] == 4 * 48 == len(convs) - len(kept)
+    assert {s: k["tasks"] for s, k in out["sheets"].items()} == dict.fromkeys(HELD, 12)
+    assert not {c["header"]["task_id"] for c in kept} & held
+    lora.check_no_held_out(kept, sheets)
+    # through a draw, held to a mix or not
+    for spec in (None, lora.check_mix(MIX)):
+        picked, _ = lora.draw(kept, spec, seed=3407)
+        assert picked and not {c["header"]["task_id"] for c in picked} & held
+    # the last check before a sequence is built stops any copy of one that is slipped in
+    for one in [c for c in convs if c["header"]["task_id"] in held][:8]:
+        with pytest.raises(SystemExit, match="of a held-out sheet"):
+            lora.check_no_held_out(kept[:10] + [one], sheets)
+
+
+def test_a_conversation_whose_sheet_is_unknown_or_misrecorded_stops_the_draw():
+    lora = _script("training_lora")
+    convs, sheets = _data()
+    # no catalogue: a real-sheet task cannot be told from a held-out one
+    with pytest.raises(SystemExit, match="the catalogue does not say which"):
+        lora.without_held_out(convs, {})
+    # the catalogue puts a held-out sheet's tasks on a training sheet: their own text names the sheet
+    wrong = dict(sheets, **{task: "PPM-130" for task, sheet in sheets.items() if sheet == "PPM-145"})
+    with pytest.raises(SystemExit, match="names PPM-145"):
+        lora.without_held_out(convs, wrong)
+    # a conversation on a generated sheet that names one
+    stray = _task("D1-10000-aaa", "d1-train", "bearings", text="as on PPM-128")
+    with pytest.raises(SystemExit, match="names PPM-128"):
+        lora.without_held_out(stray, {})
+    with pytest.raises(SystemExit, match="of a held-out sheet"):
+        lora.check_no_held_out(stray, {})
+    # PPM-1280 is not PPM-128
+    other = _task("D1-10000-aaa", "d1-train", "bearings", text="as on PPM-1280")
+    assert lora.without_held_out(other, {}) == (other, {"sheets": dict.fromkeys(HELD, {"tasks": 0, "conversations": 0}),
+                                                        "tasks": 0, "conversations": 0})
+
+
+def test_the_held_out_sheets_and_the_eval_types_are_the_repos_own():
+    from roaddraft.tasks.real import TRAIN_SHEET_IDS
+    from roaddraft.tasks.types import REAL_TASK_TYPES, TASK_TYPES
+    lora = _script("training_lora")
+    assert set(lora.HELD_OUT_SHEETS) < set(TRAIN_SHEET_IDS)           # training sheets, and not all of them
+    assert sorted(lora.EVAL_TYPES) == sorted(set(TASK_TYPES) | set(REAL_TASK_TYPES)) == sorted(SEEDED + REAL)
+    assert all(lora.HELD_OUT_NAMED.fullmatch(sheet) for sheet in lora.HELD_OUT_SHEETS)
+    # the catalogue d1-train-real is built from says which tasks they hold, in the names the trainer keeps out
+    sheets = lora.load_sheets(lora.CATALOG)
+    assert set(lora.HELD_OUT_SHEETS) <= set(sheets.values())
+
+
+def _write(folder, convs):
+    by_file = {}
+    for c in convs:
+        by_file.setdefault(c["_file"], []).append({k: v for k, v in c.items() if not k.startswith("_")})
+    for name, rows in by_file.items():
+        (folder / name).write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+
+
+def test_the_trainer_draws_from_its_files_and_stops_on_a_mix_they_cannot_meet(tmp_path, capsys):
+    lora = _script("training_lora")
+    convs, sheets = _data()
+    held = {task for task, sheet in sheets.items() if sheet in HELD}
+    data, out, mix, catalog = tmp_path / "data", tmp_path / "out", tmp_path / "mix.json", tmp_path / "catalog.json"
+    data.mkdir()
+    _write(data, convs)
+    catalog.write_text(json.dumps({"tasks": [{"task_id": t, "sheet_id": s} for t, s in sheets.items()]}))
+    mix.write_text(json.dumps(MIX))
+    argv = ["--data", str(data), "--out", str(out), "--catalog", str(catalog)]
+    # --draw-only: the report and draw.json, with no tokenizer and no model
+    assert lora.main(argv + ["--mix", str(mix), "--draw-only"]) == 0
+    drawn = json.loads((out / "draw.json").read_text())
+    assert drawn["conversations"] == 200 == len(drawn["ids"]) and drawn["unmet"] == []
+    assert drawn["held_out"]["tasks"] == 48 and not {i.split(".")[0] for i in drawn["ids"]} & held
+    shown = capsys.readouterr().out
+    assert f"held to {mix}" in shown and "to train: 200 conversations" in shown
+    # what a run trains on is that draw, with its messages
+    train, val, record = lora.select(lora.parse(argv + ["--mix", str(mix)]), {})
+    assert sorted(c["id"] for c in train) == drawn["ids"] and all(c["messages"] for c in train) and val == []
+    assert record["ids_sha256"] == drawn["ids_sha256"]
+    # every copy, as the earlier runs took them: still none of a held-out sheet
+    train, _, record = lora.select(lora.parse(argv + ["--copies", "all"]), {})
+    assert len(train) == len(convs) - 4 * 48 and record["draw"] is None
+    assert not {c["header"]["task_id"] for c in train} & held
+    # a mix the files cannot meet: the report, then a stop, and nothing to train on
+    mix.write_text(json.dumps(dict(MIX, source={"seeded": 0.2, "bulk": 0.6, "real": 0.2})))
+    with pytest.raises(SystemExit, match="cannot be met"):
+        lora.main(argv + ["--mix", str(mix), "--draw-only"])
+    stopped = json.loads((out / "draw.json").read_text())
+    assert len(stopped["unmet"]) == 1 and stopped["ids"] == [] and "CANNOT BE MET (1)" in capsys.readouterr().out
+    assert lora.select(lora.parse(argv + ["--mix", str(mix)]), {})[0] == []
+    # the files' own lines are searched for a held-out sheet's name, and a missing catalogue stops the read
+    catalog.write_text(json.dumps({"tasks": [{"task_id": t, "sheet_id": "PPM-130" if s == "PPM-147" else s}
+                                             for t, s in sheets.items()]}))
+    with pytest.raises(SystemExit, match="names PPM-147"):
+        lora.main(argv + ["--draw-only"])
+    with pytest.raises(SystemExit, match="the catalogue does not say which"):
+        lora.main(argv[:4] + ["--catalog", str(tmp_path / "none.json"), "--draw-only"])
+
+
+def test_the_draws_options_that_cannot_go_together_are_refused(tmp_path):
+    lora = _script("training_lora")
+    mix = tmp_path / "mix.json"
+    mix.write_text(json.dumps(MIX))
+    base = ["--data", "x", "--out", "y"]
+    for argv in (["--faults", "only"], ["--mix", str(mix), "--copies", "all"], ["--mix", str(mix), "--limit", "5"]):
+        with pytest.raises(SystemExit):
+            lora.parse(base + argv)
+    args = lora.parse(base + ["--faults", "only", "--copies", "all"])
+    assert (args.copies, args.mix_spec) == ("all", None) and lora.parse(base + ["--mix", str(mix)]).mix_spec == MIX
