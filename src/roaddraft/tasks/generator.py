@@ -578,8 +578,11 @@ def generate_task(seed: int, curves: Optional[int] = None, equations: bool = Fal
     hands the task over at a real sheet's size (``tasks.bulk``): the line, the
     sheet and the references named as an office names them, a survey base
     attached beside the design's, and the paper carrying notes, a legend and
-    schedules, so the sheet's state no longer fits one answer.  The plain task
-    is the default, id and all."""
+    schedules, so the sheet's state no longer fits one answer.  ``bulk="layout"``
+    hands it over as a layout sheet instead (``tasks.layoutsheet``): the road laid
+    along the sheet with lanes, shoulders, tapers and a right of way of its own,
+    on the Caltrans border, its paper lettered as a layout sheet is.  The plain
+    task is the default, id and all."""
     ttype: TaskType = _task_type(task_type) if isinstance(task_type, str) else task_type
     n_sheets = int(sheets)
     if n_sheets < 1 or n_sheets > len(SHEET_NAMES):
@@ -589,12 +592,15 @@ def generate_task(seed: int, curves: Optional[int] = None, equations: bool = Fal
         why = _crowd_fits(ttype, n_sheets)
         if why:
             raise ValueError(why)
+    layout = bulk == "layout"
     if bulk:
         from roaddraft.tasks import bulk as _bulk
         why = ("a task is bulked, or crowded or revised, not both" if crowd or revise
                else _bulk.fits(ttype, n_sheets, equations))
         if why:
             raise ValueError(why)
+    if layout:
+        from roaddraft.tasks import layoutsheet as _layout
     if revise:
         from roaddraft.tasks.revise import fits as _revise_fits
         why = ("a task is crowded or revised, not both" if crowd
@@ -638,6 +644,14 @@ def generate_task(seed: int, curves: Optional[int] = None, equations: bool = Fal
     fit = None
     warnings: List[str] = []
     rotated = False
+    if layout:
+        # a layout sheet's road runs along its sheet, stations rising to the right: the
+        # BEGIN-END chord is laid along the sheet before anything is fitted
+        pis = _build_pis(x0, y0, d0 - turn if turn else d0, radii, deltas, turns, extras)
+        first = _laid(Alignment(name=align_name, elements=compile_pis(pis), pis=pis,
+                                source="pis"), turn)
+        d0 = (d0 - direction_of(first.pis[0].point, first.pis[-1].point)) % 360.0
+        rotated = True
     for attempt in range(FIT_ATTEMPTS + 1):
         # ``d0`` is the way the line starts across the sheet; a twisted task's road is
         # turned under the sheet by the twist, and ``laid`` is the road as the sheet shows it
@@ -653,6 +667,8 @@ def generate_task(seed: int, curves: Optional[int] = None, equations: bool = Fal
                 raise ValueError(f"seed {seed}: a {v_mph} mph road with {n} curve(s) does not fit "
                                  f"{n_sheets} sheet(s) at the plan scales in use; ask for more "
                                  f"sheets, fewer curves or no fixed design speed")
+            if layout:
+                raise ValueError(f"seed {seed}: its road does not fit along a layout sheet")
             raise AssertionError(f"generator bug: seed {seed} never fit {n_sheets} sheet(s)")
         if n_sheets > 1 and not rotated:
             # a two-sheet layout is long: lay the BEGIN-END chord along the sheet
@@ -670,10 +686,10 @@ def generate_task(seed: int, curves: Optional[int] = None, equations: bool = Fal
         radii = [max(r_floor, math.ceil(r * k_radius / 50.0) * 50.0) for r in radii]
         deltas = [max(_delta_floor(r), math.floor(d * 0.85 * 2.0) / 2.0)
                   for d, r in zip(deltas, radii)]
-        if attempt >= 4:  # lay the BEGIN-END chord along the sheet, then its diagonal
+        if attempt >= 4 or layout:  # lay the BEGIN-END chord along the sheet, then its diagonal
             chord = direction_of(laid.pis[0].point, laid.pis[-1].point)
             d0 = (d0 - chord) % 360.0
-            if attempt >= DIAGONAL_ATTEMPT:
+            if attempt >= DIAGONAL_ATTEMPT and not layout:  # (a layout's road stays level)
                 fit_w, fit_h = DRAFTING_SPEC_V1["sheet"]["fit_window_in"]
                 d0 = (d0 + math.degrees(math.atan2(fit_h, fit_w))) % 360.0
     assert fit is not None
@@ -710,7 +726,7 @@ def generate_task(seed: int, curves: Optional[int] = None, equations: bool = Fal
     route = rng.choice(ROUTES)
     bulk_names: dict = {}
     if bulk:
-        bulk_names = _bulk.names(seed, route)
+        bulk_names = _layout.names(seed, route) if layout else _bulk.names(seed, route)
         align_name, sheet_names = bulk_names["alignment"], [bulk_names["sheet"]]
         align.name = align_name
         profile.alignment = align_name
@@ -726,6 +742,9 @@ def generate_task(seed: int, curves: Optional[int] = None, equations: bool = Fal
                "checked_by": "RD", "date": date,
                "typical_section": {"lanes": pave["lanes"], "lane_width_ft": lane_width,
                                    "pavement_width_ft": 2.0 * half_width}}
+    #: a layout sheet's road: what stands beside the two lanes, each side (tasks.layoutsheet)
+    layout_plan = (_layout.plan(seed, align, half_width, bulk_names["sheet"], route)
+                   if layout else None)
 
     # ---- deliverable
     spec = DRAFTING_SPEC_V1
@@ -807,11 +826,21 @@ def generate_task(seed: int, curves: Optional[int] = None, equations: bool = Fal
             # an agency's border where the line keeps its lettering off the title block
             # that floats over the plan, else the seeded one (``tasks.bulk.borders``)
             shown_line = segment_points(align, 0.0, align.length)
-            for edge in _bulk.borders(seed, width, height, viewport):
-                trial = dict(viewport, center_paper=list(edge["center_paper"]
-                                                         or viewport["center_paper"]))
-                if _bulk.border_fits(edge, trial, shown_line):
-                    break
+            if layout:
+                # the Caltrans border, and the road kept off its title block: out to the
+                # right of way, and out each side road as far as that is drawn
+                edge = _bulk._border("caltrans", width, height, viewport)
+                trial = dict(viewport, center_paper=list(edge["center_paper"]))
+                if not _bulk.border_fits(edge, trial, _layout.outline(layout_plan, align),
+                                         reach=0.35, arrow=0.35):
+                    raise ValueError(f"seed {seed}: its road runs under the title block of a "
+                                     "layout sheet's border")
+            else:
+                for edge in _bulk.borders(seed, width, height, viewport):
+                    trial = dict(viewport, center_paper=list(edge["center_paper"]
+                                                             or viewport["center_paper"]))
+                    if _bulk.border_fits(edge, trial, shown_line):
+                        break
             viewport = trial
             sheet.title_block_template = edge["template"]
             label_rects = label_rects + [tuple(box) for box in edge["blocked"]]
@@ -821,6 +850,8 @@ def generate_task(seed: int, curves: Optional[int] = None, equations: bool = Fal
                 label_rects.append((ax - reach, ay - reach, ax + reach, ay + reach))
             if edge["table_area"]:  # the table keeps to the paper the border leaves free
                 table_on = SimpleNamespace(usable_area=lambda area=edge["table_area"]: area)
+            if layout:  # ... and off the road, right of way and side roads and all
+                label_rects = label_rects + _layout.rects(layout_plan, align, viewport)
         sheet_dicts.append({
             "name": name, "size": size, "viewport": viewport,
             "station_range": [float(begin_station + lo), float(begin_station + hi)],
@@ -845,6 +876,8 @@ def generate_task(seed: int, curves: Optional[int] = None, equations: bool = Fal
             sh["template"] = edge["template"]
             sh["title_block_fields"] = _bulk.border_fields(seed, edge["template"],
                                                            sh["title_block_fields"], project, name)
+            if layout:
+                sh["title_block_fields"]["sheet_title"] = "LAYOUT"
             sh["required_title_fields"] = list(sh["title_block_fields"])
             if edge["north_arrow"]:
                 sh["north_arrow"] = {"position": list(edge["north_arrow"]),
@@ -875,6 +908,19 @@ def generate_task(seed: int, curves: Optional[int] = None, equations: bool = Fal
         elif bulk and ttype.name == _bulk.TITLE_TYPE:
             raise ValueError(f"seed {seed}: its sheet keeps the seeded border, and a "
                              f"{ttype.name} task fills an agency's title block")
+    if layout:
+        # what stands round the road, now that the view is known: kept off the border's
+        # title block, the north arrow and the curve table
+        sh0 = sheet_dicts[0]
+        keep = [tuple(box) for box in edge["blocked"]]
+        if edge["north_arrow"]:
+            ax, ay = edge["north_arrow"]
+            keep.append((ax - 1.7, ay - 1.7, ax + 1.7, ay + 1.7))
+        if sh0["curves"]:
+            tw, th = _table_size(align, sh0["curves"], columns, table_h)
+            tx, ty = sh0["curve_table_position"]
+            keep.append((tx, ty - th, tx + tw, ty))
+        _layout.detail(layout_plan, align, sh0["viewport"], keep, seed)
     deliverable = {
         "task_type": ttype.name, "sheets": sheet_dicts, "feet_per_inch": float(fpi),
         "pavement": {"half_width_ft": half_width, "offsets_ft": [-half_width, half_width],
@@ -914,7 +960,14 @@ def generate_task(seed: int, curves: Optional[int] = None, equations: bool = Fal
              **({"after_design": True} if bulk_names["design_first"] else {})}
             for r in bulk_names["surveys"]]
         deliverable["bulk"] = {"version": _bulk.BULK_VERSION}
-        if "notes" in ttype.asks:
+        if layout:
+            deliverable["bulk"].update(style="layout", layout=layout_plan)
+        if layout and "notes" in ttype.asks:
+            # a layout sheet's own construction notes, each on the thing it calls out
+            deliverable["callouts"] = _layout.note_rows(layout_plan, align, bulk_names["design"])
+            deliverable["callout_style"] = {"layer": _layout.CALLOUT_LAYER, "description": "Callouts",
+                                            "own": True, "height": _layout.TEXT_IN}
+        elif "notes" in ttype.asks:
             # the sheet's construction callouts (``tasks.bulk.notes``): which of them the task
             # hands over, and where each stands, is settled once the paper is furnished
             noted = _bulk.notes(seed, align, sheet_dicts[0]["viewport"],
@@ -959,7 +1012,9 @@ def generate_task(seed: int, curves: Optional[int] = None, equations: bool = Fal
                         baseline=_baseline(design, project, task_id, v_mph, county, agency).to_dict())
         base = _draft(designed, ["layers"] + sorted(ttype.basefile, key=PHASE_ORDER.index), seed)
         base.meta["description"] = f"{project['name']} — base drawing"
-        if bulk:  # the rest of what a project's design file carries
+        if layout:  # the lanes, shoulders and right of way of a layout sheet's road
+            _layout.draw_design(base, align, layout_plan)
+        elif bulk:  # the rest of what a project's design file carries
             _bulk.draw_design(base, align, sheet_dicts[0]["viewport"], seed, half_width,
                               bulk_names["side"], twist=turn)
         task.files[deliverable["basefile"]] = base.to_dict()
@@ -967,7 +1022,10 @@ def generate_task(seed: int, curves: Optional[int] = None, equations: bool = Fal
         for r in bulk_names["surveys"]:
             survey = _baseline({"alignments": {}, "profiles": {}}, project, task_id, v_mph,
                                county, agency)
-            _bulk.draw_survey(survey, align, sheet_dicts[0]["viewport"], seed, r["parts"])
+            if layout:
+                _layout.draw_topo(survey, align, layout_plan, seed)
+            else:
+                _bulk.draw_survey(survey, align, sheet_dicts[0]["viewport"], seed, r["parts"])
             task.files[r["file"]] = survey.to_dict()
     drafted = sorted((p for p in ttype.given if p != "design"), key=PHASE_ORDER.index)
     if bulk and ttype.name == _bulk.ATTACH_TYPE:
@@ -987,8 +1045,11 @@ def generate_task(seed: int, curves: Optional[int] = None, equations: bool = Fal
     if bulk and ttype.name == _bulk.DRAW_TYPE:
         # the rest of what a project's design file carries, in the task's own document
         own = Document.from_dict(task.baseline)
-        _bulk.draw_design(own, align, sheet_dicts[0]["viewport"], seed, half_width,
-                          bulk_names["side"], twist=turn)
+        if layout:
+            _layout.draw_design(own, align, layout_plan)
+        else:
+            _bulk.draw_design(own, align, sheet_dicts[0]["viewport"], seed, half_width,
+                              bulk_names["side"], twist=turn)
         task.baseline = own.to_dict()
     if bulk and "sheet" in ttype.given and any(sh.get("title_given") for sh in sheet_dicts):
         # the part of an agency's title block the task does not ask for is there already

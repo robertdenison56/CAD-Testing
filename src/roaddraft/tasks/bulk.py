@@ -351,17 +351,20 @@ def borders(seed: int, width: float, height: float, viewport: dict) -> List[dict
             for t in dict.fromkeys((first, "standard"))]
 
 
-def border_fits(edge: dict, viewport: dict, line: Sequence[Sequence[float]]) -> bool:
+def border_fits(edge: dict, viewport: dict, line: Sequence[Sequence[float]],
+                reach: float = LETTERING_IN, arrow: float = 0.5) -> bool:
     """Whether the line, as ``viewport`` shows it, keeps its lettering's reach off the
-    border's title block (and off the north arrow where the border moved it)."""
+    border's title block (and off the north arrow where the border moved it).  ``reach``
+    and ``arrow`` are the paper kept each side of the line: its lettering's, or, on a
+    layout sheet, its road's out to the right of way (``tasks.layoutsheet``)."""
     if not edge["blocked"]:
         return True
     t = ViewportTransform(viewport["center_paper"], viewport["model_center"],
                           viewport["feet_per_inch"], viewport.get("rotation_deg", 0.0))
-    keep = [(box, LETTERING_IN) for box in edge["blocked"]]
+    keep = [(box, reach) for box in edge["blocked"]]
     if edge["north_arrow"]:
         x, y = edge["north_arrow"]
-        keep.append(((x - 1.62, y - 1.62, x + 1.62, y + 1.62), 0.5))
+        keep.append(((x - 1.62, y - 1.62, x + 1.62, y + 1.62), arrow))
     for p in line:
         x, y = t.to_paper(p)
         for box, reach in keep:
@@ -1268,28 +1271,22 @@ def _note_shape(tip: Sequence[float], position: Sequence[float], content: str,
     return quad, [(list(tip), elbow), (elbow, list(position))]
 
 
-def _with_notes(task: Task, session, seed: int) -> Task:
-    """``task`` (a ``NOTES_TYPE`` one) with its sheet's callouts set: every one that finds a
-    legible place is put on the paper of ``session``'s document, a spread of them is then
-    taken off again and handed back as the task's notes, and the brief and the truth are
-    drawn again for those (a task of its own id).  A note stands where the verifier's own
-    legibility finds it clear (``verify.legibility``): its text off every piece of lettering
-    the sheet shows and inside the view's frame, its leader through none, and no leader
-    through it.  Raises ``ValueError`` when fewer than three can be set."""
-    import dataclasses
-    from roaddraft.tasks.brief import compute_task_id
-    from roaddraft.tasks.ground_truth import compute_ground_truth
-    from roaddraft.tasks.prompts import render_prompts
-    from roaddraft.tasks.real_callouts import MIN_NOTES
+def _set_notes(task: Task, session, rows: Sequence[dict], extra: Sequence = (),
+               places: Sequence[tuple] = (), gap: float = 0.0) -> tuple:
+    """Put each of ``rows`` (deliverable callout rows) on the paper of the task's sheet in
+    ``session``'s document, where the verifier's own legibility finds it clear
+    (``verify.legibility``): its text off every piece of lettering the sheet shows and off
+    the footprints in ``extra``, inside the view's frame, its leader through none, and no
+    leader through it.  A row that finds no such place is left off.  ``places`` are the
+    places tried, ``NOTE_PLACES`` unless given, and ``gap`` the paper kept between a note's
+    text and any other lettering.  Returns the rows set, each with its ``position``, and
+    the ids each made, by ``ref``."""
     from roaddraft.tasks.spec_v1 import DRAFTING_SPEC_V1
     from roaddraft.verify.context import Context
     from roaddraft.verify.legibility import (OVERLAP_EPS_IN, crosses, overlap_depth,
                                              reference_items, sheet_items)
-    rng = random.Random(f"bulk:{int(seed)}:notes-set")
     b0 = task.brief
-    D0 = b0.deliverable
-    style = D0["callout_style"]
-    name = D0["sheets"][0]["name"]
+    name = b0.deliverable["sheets"][0]["name"]
     align = Alignment.from_dict(b0.design["alignments"][b0.alignment_name])
     sheet = session.doc.sheet_by_ref(name)
     vp = sheet.viewports[0]
@@ -1298,20 +1295,16 @@ def _with_notes(task: Task, session, seed: int) -> Task:
     box = vp.paper_bbox()
     frame = (box[0] + NOTE_EDGE_IN, box[1] + NOTE_EDGE_IN, box[2] - NOTE_EDGE_IN,
              box[3] - NOTE_EDGE_IN)
-    if style.get("own"):
-        _ok(session.execute("create_layer", {
-            "name": style["layer"], "color": "black", "linetype": "continuous",
-            "lineweight_mm": 0.25, "description": style["description"]}), "the callout layer")
     ctx = Context.build(session.doc, task.truth, DRAFTING_SPEC_V1)
     sv = ctx.sheets[0]
-    quads = [it.quad for it in sheet_items(ctx, sv) + reference_items(ctx, sv)]
+    quads = [it.quad for it in sheet_items(ctx, sv) + reference_items(ctx, sv)] + list(extra)
     strokes: List[tuple] = []
     set_rows: List[dict] = []
-    for row in D0["callouts"]:
+    for row in rows:
         raw, off = float(row["station"]), float(row["offset"])
         tip = view.to_paper(align.station_to_xy(raw, off)[0])
         side = -1.0 if off < 0 else 1.0
-        for shift, out, same in NOTE_PLACES:
+        for shift, out, same in (places or NOTE_PLACES):
             at = raw + shift * fpi
             if not (align.begin_station + 1.0 <= at <= align.begin_station + align.length - 1.0):
                 continue
@@ -1321,7 +1314,11 @@ def _with_notes(task: Task, session, seed: int) -> Task:
             xs, ys = [q[0] for q in quad], [q[1] for q in quad]
             if min(xs) < frame[0] or min(ys) < frame[1] or max(xs) > frame[2] or max(ys) > frame[3]:
                 continue
-            if any(overlap_depth(quad, other) > OVERLAP_EPS_IN for other in quads):
+            near = quad
+            if gap:
+                from roaddraft.tasks.layoutsheet import text_quad_grow
+                near = text_quad_grow(quad, gap)
+            if any(overlap_depth(near, other) > OVERLAP_EPS_IN for other in quads):
                 continue
             if any(crosses(a, c, other) for a, c in leader for other in quads):
                 continue
@@ -1331,9 +1328,6 @@ def _with_notes(task: Task, session, seed: int) -> Task:
             strokes.extend(leader)
             set_rows.append(dict(row, position=position))
             break
-    if len(set_rows) < MIN_NOTES:
-        raise ValueError(f"seed {seed}: {len(set_rows)} callouts find a legible place on its "
-                         f"sheet (fewer than {MIN_NOTES})")
     ids: Dict[str, List[str]] = {}
     for row in set_rows:
         made = _ok(session.execute("place_callout", {
@@ -1343,6 +1337,33 @@ def _with_notes(task: Task, session, seed: int) -> Task:
             "height": row["height"], "arrow": bool(row["arrow"]), "layer": row["layer"]}),
             f"callout {row['ref']}")
         ids[row["ref"]] = list(made["created"])
+    return set_rows, ids
+
+
+def _with_notes(task: Task, session, seed: int, extra: Sequence = (),
+                places: Sequence[tuple] = (), gap: float = 0.0) -> Task:
+    """``task`` (a ``NOTES_TYPE`` one) with its sheet's callouts set: every one that finds a
+    legible place is put on the paper of ``session``'s document (``_set_notes``, keeping off
+    ``extra`` too), a spread of them is then taken off again and handed back as the task's
+    notes, and the brief and the truth are drawn again for those (a task of its own id).
+    Raises ``ValueError`` when fewer than three can be set."""
+    import dataclasses
+    from roaddraft.tasks.brief import compute_task_id
+    from roaddraft.tasks.ground_truth import compute_ground_truth
+    from roaddraft.tasks.prompts import render_prompts
+    from roaddraft.tasks.real_callouts import MIN_NOTES
+    rng = random.Random(f"bulk:{int(seed)}:notes-set")
+    b0 = task.brief
+    D0 = b0.deliverable
+    style = D0["callout_style"]
+    if style.get("own") and style["layer"] not in session.doc.layers:
+        _ok(session.execute("create_layer", {
+            "name": style["layer"], "color": "black", "linetype": "continuous",
+            "lineweight_mm": 0.25, "description": style["description"]}), "the callout layer")
+    set_rows, ids = _set_notes(task, session, D0["callouts"], extra, places, gap)
+    if len(set_rows) < MIN_NOTES:
+        raise ValueError(f"seed {seed}: {len(set_rows)} callouts find a legible place on its "
+                         f"sheet (fewer than {MIN_NOTES})")
     # a spread of them is the task's; the rest stay on the sheet as given
     count = min(len(set_rows), rng.randrange(*TASK_NOTES))
     if count >= len(set_rows):
@@ -1386,7 +1407,10 @@ def furnished(task: Task, seed: int) -> Task:
     sheet = session.doc.sheet_by_ref(name)
     vp = sheet.viewports[0]
     fpi = float(vp.feet_per_inch)
-    for layer, color, linetype, weight, description in PAPER_LAYERS:
+    #: a layout sheet (``tasks.layoutsheet``) carries a layout's own lettering and notes on
+    #: its paper, and none of this furniture
+    layout = (D.get("bulk") or {}).get("style") == "layout"
+    for layer, color, linetype, weight, description in (() if layout else PAPER_LAYERS):
         _ok(session.execute("create_layer", {"name": layer, "color": color, "linetype": linetype,
                                              "lineweight_mm": weight,
                                              "description": description}), f"layer {layer}")
@@ -1419,7 +1443,8 @@ def furnished(task: Task, seed: int) -> Task:
 
     target = rng.randrange(*PAPER_TARGET)
     #: a sheet handed over blank carries no furniture
-    blank = D["task_type"] in BLANK_TYPES
+    handed_blank = D["task_type"] in BLANK_TYPES
+    blank = handed_blank or layout
     # -- the margins first: a revision strip up each free one
     ua = sheet.usable_area()
     frame = vp.paper_bbox()
@@ -1473,6 +1498,19 @@ def furnished(task: Task, seed: int) -> Task:
         raise ValueError(f"seed {seed}: its sheet has room for {len(made)} entities of furniture, "
                          f"a state of {size:,} characters, under the {STATE_FLOOR:,} a bulked "
                          "sheet carries")
+    keep_off: List[list] = []
+    places: tuple = ()
+    gap = 0.0
+    if layout and not handed_blank:
+        # the layout's lettering, then its construction notes: all of them given, unless the
+        # notes are the task (below)
+        from roaddraft.tasks import layoutsheet as _layout
+        _made, keep_off = _layout.letter(session, task, D["bulk"]["layout"], seed)
+        places, gap = _layout.NOTE_PLACES, _layout.NOTE_GAP_IN
+        if D.get("task_type") != NOTES_TYPE:
+            _set_notes(task, session, _layout.note_rows(D["bulk"]["layout"], align,
+                                                        D["design_reference"], twins=True),
+                       keep_off, places, gap)
     if D.get("task_type") == ATTACH_TYPE:
         # the sheet was finished with its base drawings attached; they come off for the task
         for ref_name in [r.name for r in session.doc.references.values()]:
@@ -1480,7 +1518,7 @@ def furnished(task: Task, seed: int) -> Task:
     if D.get("task_type") == NOTES_TYPE:
         # the sheet's callouts go down once the furniture has, and a spread of them is
         # taken off again for the task (a task of its own id)
-        task = _with_notes(task, session, seed)
+        task = _with_notes(task, session, seed, keep_off, places, gap)
     truth = copy.deepcopy(task.truth)
     given = sorted(set(session.doc.model_entities) | set(sheet.entities))
     for tsh in truth.sheets:  # legibility judges new work against what was handed over
