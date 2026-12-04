@@ -102,6 +102,11 @@ def readme(dig, rep, folder, pdf):
         notes.append("The PDF's text layer is OCR and does not line up with the drawn lettering, so the "
                      "lettering is kept as the drawn strokes (S-TEXT-* layers) and leaders as linework; "
                      "the text layer is only read for the title block.")
+        if dig["callouts"]:
+            notes.append(f"The {len(dig['callouts'])} notes with a leader are the exception: each was read off "
+                         "the published sheet into the sheet's config (`callouts`: its words, the box its "
+                         "lettering stands in, the points its leader touches) and is placed as a callout "
+                         "where its strokes and leader were.")
     if dig.get("twist_how") == "north arrow":
         notes.append("No bearing is lettered along a rebuilt alignment, so the view twist is read off "
                      "the north arrow.")

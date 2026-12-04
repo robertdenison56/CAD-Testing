@@ -559,6 +559,164 @@ def stroke_lettering(paths):
                 o["dest"] = "sheet:glyph"
 
 
+# ------------------------------------------------------------- notes entered by hand
+NOTE_JOIN = 0.006          # strokes of a leader meet end to end within this (sheet inches)
+ARROW_REACH = 0.2          # an arrowhead's strokes all lie within this of the point it marks
+NOTE_PAD = 0.012           # a note's lettering lies inside its box, give or take this
+
+
+def hand_callouts(ppm_id, entries, paths):
+    """The callouts a sheet's config enters by hand (``callouts``, configs/README.md).
+
+    Where the lettering is kept as drawn strokes the digitiser finds no note: a callout is
+    found from a text run and the thin leader off it.  So each note is read off the
+    published sheet: its words, the box its lettering stands in, its letter height, the end
+    of its leader at the note and the point (or points) the leader touches.  Here the
+    lettering strokes in the box, the leader and its arrowheads leave the sheet's linework
+    (the builder places the note as a callout; they would otherwise be drawn twice, and
+    most of them in the base files), and the note comes back in the form a text-layer
+    callout has.  A note whose lettering or leader is not where the config says is an
+    error: a config that no longer fits its sheet must not pass silently."""
+    live = [p for p in paths if p["dest"] in (None, "sheet:glyph") and len(p["pts"]) >= 2]
+    # what a leader is drawn with: the thin pen, or (some underlines) one long level stroke
+    # of the lettering pen
+    def level(p):
+        return abs(p["pts"][0][1] - p["pts"][-1][1]) <= NOTE_JOIN
+
+    stems = [p for p in live if p["dest"] is None and not p["dash"] and not p["fill"]
+             and plen(p["pts"]) > 0.03
+             and (p["lw"] <= 0.6 or (p["lw"] <= 1.1 and len(p["pts"]) == 2 and level(p)
+                                     and plen(p["pts"]) >= 0.5))]
+    sgrid, lgrid = Grid(0.5), Grid(0.5)
+    for p in stems:
+        sgrid.add(p, p["bbox"])
+    for p in live:
+        lgrid.add(p, p["bbox"])
+    at = lambda q, pt: math.dist(q["pts"][0], pt) < NOTE_JOIN or math.dist(q["pts"][-1], pt) < NOTE_JOIN
+    out = []
+    for n, e in enumerate(entries, start=1):
+        text, box, end = e["text"], [float(v) for v in e["box"]], tuple(float(v) for v in e["end"])
+        tips = [tuple(float(v) for v in t) for t in e["tips"]]
+        what = f"{ppm_id} note {n} ({text.splitlines()[0]!r})"
+        is_tip = lambda pt: any(math.dist(pt, t) < NOTE_JOIN for t in tips)
+        # -- the leader: thin strokes joined end to end from the note out to each tip.  A
+        # short stroke that is not level is an arrowhead's, and nothing joins on past a tip
+        # (a hatch line may end where the arrow points)
+        comp, frontier = [], [end]
+        while frontier and len(comp) < 24:
+            cur = frontier.pop()
+            if is_tip(cur):
+                continue
+            for q in sgrid.near((cur[0], cur[1], cur[0], cur[1]), NOTE_JOIN):
+                if q in comp or q["dest"] is not None or not at(q, cur):
+                    continue
+                if q["lw"] > 0.6 and math.dist(cur, end) >= NOTE_JOIN:
+                    continue             # the heavy pen draws an underline, never the rest of a leader
+                if plen(q["pts"]) < ARROW_REACH and not level(q) and not is_tip(q["pts"][0]) \
+                        and not is_tip(q["pts"][-1]):
+                    continue
+                comp.append(q)
+                frontier.append(q["pts"][-1] if math.dist(q["pts"][0], cur) < NOTE_JOIN else q["pts"][0])
+        if not comp:
+            raise ValueError(f"{what}: no leader stroke starts at {list(end)}")
+        for t in tips:
+            if not any(at(q, t) for q in comp):
+                raise ValueError(f"{what}: its leader from {list(end)} does not reach {list(t)}")
+        first = next(q for q in comp if at(q, end))
+        pts = first["pts"] if math.dist(first["pts"][0], end) < NOTE_JOIN else first["pts"][::-1]
+        # the landing: the level run the leader leaves the note by (an underline is one)
+        landing = [tuple(pts[0]), tuple(pts[1])] if abs(pts[0][1] - pts[1][1]) <= NOTE_JOIN \
+            and math.dist(pts[0], pts[1]) >= 0.03 else [tuple(end), tuple(end)]
+        for q in comp:
+            q["dest"] = "drop:leader"
+        # a second level stroke drawn over the landing goes with it
+        (lx0, ly), lx1 = min(landing), max(landing)[0]
+        for q in sgrid.near((lx0, ly, lx1, ly), NOTE_JOIN):
+            if q["dest"] is None and len(q["pts"]) == 2 and level(q) and abs(q["pts"][0][1] - ly) <= NOTE_JOIN \
+                    and lx0 - NOTE_JOIN <= min(q["pts"][0][0], q["pts"][1][0]) \
+                    and max(q["pts"][0][0], q["pts"][1][0]) <= lx1 + NOTE_JOIN:
+                q["dest"] = "drop:leader"
+        # -- the arrowheads: the clutch of short strokes of the thin pen (or the filled head)
+        # at each tip.  What the arrow points at is drawn heavier, or does not end on the tip
+        arrow = False
+        for k, t in enumerate(tips):
+            near = [q for q in lgrid.near((t[0], t[1], t[0], t[1]), ARROW_REACH)
+                    if q["dest"] is None and not q["dash"] and extent(q["pts"]) < ARROW_REACH
+                    and (q["lw"] <= 0.6 or q["fill"])
+                    and all(math.dist(v, t) < ARROW_REACH for v in q["pts"])]
+            head, reach = [], [t]
+            while reach:
+                cur = reach.pop()
+                for q in near:
+                    if q in head:
+                        continue
+                    if at(q, cur) or (q["fill"] and any(math.dist(v, cur) < 0.02 for v in q["pts"])):
+                        head.append(q)
+                        reach += [q["pts"][0], q["pts"][-1]]
+            for q in head:
+                q["dest"] = "drop:arrowhead"
+            arrow = arrow or (k == 0 and bool(head))
+        # -- the lettering: the solid strokes of the lettering pen inside the box
+        letters = [q for q in lgrid.near(box, NOTE_PAD)
+                   if q["dest"] in (None, "sheet:glyph") and not q["dash"] and not q["fill"]
+                   and 0.3 <= q["lw"] <= 1.6 and extent(q["pts"]) < 0.3
+                   and box[0] - NOTE_PAD <= q["bbox"][0] and q["bbox"][2] <= box[2] + NOTE_PAD
+                   and box[1] - NOTE_PAD <= q["bbox"][1] and q["bbox"][3] <= box[3] + NOTE_PAD]
+        if len(letters) < 2 * len(text.replace(" ", "").replace("\n", "")) // 3:
+            raise ValueError(f"{what}: {len(letters)} lettering strokes in its box {box}, too few "
+                             f"for its words")
+        for q in letters:
+            q["dest"] = "drop:note"
+        h = float(e["h"])
+        # where the builder letters it: the top line's baseline, from the side of the box the
+        # leader leaves by.  The engine's lettering runs narrower than the sheet's, and a note
+        # is read back by its leader ending at its words (tasks.real_callouts), so the words
+        # are held to the leader's side and fall short on the other
+        right = end[0] > (box[0] + box[2]) / 2.0
+        out.append({"hand": True, "run": None, "lines": [], "text": text,
+                    "top": {"x": box[2] if right else box[0], "y": box[3] - h, "h": h, "rot": 0.0},
+                    "halign": "right" if right else "left", "box": box,
+                    "landing": [list(landing[0]), list(landing[1])], "text_end": list(end),
+                    "tips": [list(t) for t in tips], "paths": [q["id"] for q in comp], "deco": [],
+                    "arrow": arrow, "strokes": len(letters)})
+    return out
+
+
+def hand_lettering(ppm_id, entries, paths):
+    """The labels a sheet's config enters by hand (``lettering``, configs/README.md): a label
+    drawn as strokes that names the line, the route or a station, read off the published
+    sheet so that it stands on the rebuilt sheet as text (and can be found, and lettered
+    anew when a sheet is varied: vary.py).  Each entry gives the words, where their
+    baseline starts (``at``), the angle they are lettered at (``rot``), their run and height
+    on the sheet (``len``, ``ht``) and the letter height (``h``).  The strokes inside that
+    turned box leave the linework; the builder letters the words there."""
+    out = []
+    for n, e in enumerate(entries, start=1):
+        text = e["text"]
+        a = math.radians(float(e.get("rot", 0.0)))
+        ux, uy = math.cos(a), math.sin(a)
+        ox, oy = float(e["at"][0]), float(e["at"][1])
+        run, tall = float(e["len"]), float(e["ht"])
+
+        def inside(q):
+            al = (q[0] - ox) * ux + (q[1] - oy) * uy
+            ac = -(q[0] - ox) * uy + (q[1] - oy) * ux
+            return -NOTE_PAD <= al <= run + NOTE_PAD and -NOTE_PAD <= ac <= tall + NOTE_PAD
+        letters = [p for p in paths if p["dest"] in (None, "sheet:glyph") and not p["dash"]
+                   and not p["fill"] and 0.3 <= p["lw"] <= 1.6 and extent(p["pts"]) < 0.4
+                   and all(inside(q) for q in p["pts"])]
+        if len(letters) < max(2, sum(ch.isalnum() for ch in text) // 2):
+            raise ValueError(f"{ppm_id} label {n} ({text!r}): {len(letters)} lettering strokes where "
+                             f"the config puts it, too few for its words")
+        for q in letters:
+            q["dest"] = "drop:lettering"
+        if not text:
+            continue      # no words: lettering that only goes (a station number the engine letters)
+        out.append({"text": text, "x": ox, "y": oy, "rot": float(e.get("rot", 0.0)), "h": float(e["h"]),
+                    "len": run, "ht": tall, "strokes": len(letters)})
+    return out
+
+
 # ------------------------------------------------------------- main
 def digitise(ppm_id, rel, extract, cfg):
     cfg = dict(cfg or {})
@@ -760,6 +918,7 @@ def digitise(ppm_id, rel, extract, cfg):
 
     # ---------------------------------------------------------- callouts
     callouts = []
+    lettering = []
     rid = {r["id"]: r for r in runs}
     if text_mode == "layer":
         live = [p for p in paths if p["dest"] is None]
@@ -860,6 +1019,9 @@ def digitise(ppm_id, rel, extract, cfg):
         for r in runs:
             if r["kind"] is None and r["text"] == "~":
                 r["kind"] = "squiggle"
+    elif cfg.get("callouts") or cfg.get("lettering"):
+        callouts = hand_callouts(ppm_id, cfg.get("callouts") or [], paths)
+        lettering = hand_lettering(ppm_id, cfg.get("lettering") or [], paths)
 
     # ---------------------------------------------------------- regions
     regions = [tuple(b) for b in cfg.get("sheet_regions", [])]
@@ -919,12 +1081,51 @@ def digitise(ppm_id, rel, extract, cfg):
                 # a line numbered from the config's readings: the numbers the sheet draws
                 # as strokes beside its ticks go, and the builder letters the stationing.
                 # They stand in one band beside the line; the band most ticks have is theirs.
+                # every station the line carries a number at: the ticks found, and the hundreds
+                # between them whose tick is hidden (under a drum, a railing) and so was not
+                def point_along(a):
+                    run, pts_ = 0.0, al["chain"].pts
+                    for p0, p1 in zip(pts_, pts_[1:]):
+                        seg = math.dist(p0, p1)
+                        if seg and run + seg >= a:
+                            t = (a - run) / seg
+                            return (p0[0] + t * (p1[0] - p0[0]), p0[1] + t * (p1[1] - p0[1]))
+                        run += seg
+                    return tuple(pts_[-1])
+                spots = [m for _along, m, _half in al["ticks"]]
+                known = sorted(zip(al["stations"], (t[0] for t in al["ticks"])))
+                have = {round(s_) for s_, _a in known}
+                for (s0, a0), (s1, a1) in zip(known, known[1:]):
+                    n_gap = int(round((s1 - s0) / 100.0))
+                    for k in range(1, n_gap):
+                        if round(s0 + 100.0 * k) not in have:
+                            have.add(round(s0 + 100.0 * k))
+                            spots.append(point_along(a0 + (a1 - a0) * k / n_gap))
+                # ... and the hundreds past the first and last tick found, as far as the line
+                # runs: a number found there is lettered by the builder too (``beyond``)
+                beyond = {}
+                steps = sorted((a1 - a0) / ((s1 - s0) / 100.0) for (s0, a0), (s1, a1) in zip(known, known[1:])
+                               if s1 - s0 > 50.0)
+                if steps:
+                    step, total = steps[len(steps) // 2], al["chain"].length()
+                    for sgn, (s_e, a_e) in ((-1, known[0]), (1, known[-1])):
+                        k = 1
+                        while 0.0 <= a_e + sgn * k * step <= total and k < 40:
+                            beyond[len(spots)] = s_e + sgn * 100.0 * k
+                            spots.append(point_along(a_e + sgn * k * step))
+                            k += 1
                 near = []
-                for along, m, half in al["ticks"]:
+                for m in spots:
                     u = al["chain"].locate(m)[2]
                     got = []
                     for q in pgrid.near((m[0], m[1], m[0], m[1]), 0.5):
                         if q["dest"] not in (None, "drop:glyph", "sheet:glyph") or q["id"] in used:
+                            continue
+                        # a number is lettered: solid, in the lettering pen.  (A dotted lane
+                        # line's dashes stand beside every tick too, in a band of their own:
+                        # they were taken for the numbers, and the numbers left, until
+                        # 2026-12-01.)
+                        if q["dash"] or q["fill"] or not 0.6 <= q["lw"] <= 1.6:
                             continue
                         xs = [v[0] for v in q["pts"]]; ys = [v[1] for v in q["pts"]]
                         if math.hypot(max(xs) - min(xs), max(ys) - min(ys)) > 0.2:
@@ -942,10 +1143,73 @@ def digitise(ppm_id, rel, extract, cfg):
                     if abs(d0) >= 0.06 and n > best[0]:
                         best = (n, d0)
                 if best[1] is not None and best[0] >= 0.6 * len(near):
-                    for got in near:
-                        for dp, q in got:
-                            if abs(dp - best[1]) < 0.09:
-                                q["dest"] = "drop:station-number"
+                    def lettered(q):
+                        """A stroke a number could be made of: solid, the lettering pen, a
+                        digit's size, and not a round dot (a channelizer beside the line)."""
+                        if q["dest"] not in (None, "drop:glyph", "sheet:glyph") or q["id"] in used \
+                                or q["dash"] or q["fill"] or not 0.6 <= q["lw"] <= 1.6:
+                            return False
+                        w, h = q["bbox"][2] - q["bbox"][0], q["bbox"][3] - q["bbox"][1]
+                        if math.hypot(w, h) > 0.2:
+                            return False
+                        return not (len(q["pts"]) > 8 and math.dist(q["pts"][0], q["pts"][-1]) < 0.01
+                                    and abs(w - h) < 0.004 and w < 0.09)
+                    for n_spot, (m, got) in enumerate(zip(spots, near)):
+                        seeds = [q for dp, q in got if abs(dp - best[1]) < 0.09]
+                        if not seeds:
+                            continue
+                        # the rest of the number goes with it: a digit is drawn in several
+                        # strokes (the bar of a 7 stands off the band its stem is in) and a
+                        # full number (225) runs wider than a digit.  The strokes that touch,
+                        # so long as together they are still no bigger than a number: where
+                        # an arrow or a railing is drawn against a digit, only the band goes
+                        u = al["chain"].locate(m)[2]
+                        group, frontier = list(seeds), list(seeds)
+                        while frontier:
+                            q = frontier.pop()
+                            qb = q["bbox"]
+                            for o in pgrid.near(qb, 0.05):
+                                if o in group or not lettered(o) or math.dist(centroid(o["pts"]), m) > 0.5:
+                                    continue
+                                # a tick stands on the line itself (some sheets draw it in the
+                                # lettering pen): a number's strokes stand off it
+                                oc = centroid(o["pts"])
+                                if abs(-(oc[0] - m[0]) * u[1] + (oc[1] - m[1]) * u[0]) < 0.05:
+                                    continue
+                                ob = o["bbox"]
+                                if max(ob[0], qb[0]) - min(ob[2], qb[2]) <= 0.045 and \
+                                        max(ob[1], qb[1]) - min(ob[3], qb[3]) <= 0.045:
+                                    group.append(o); frontier.append(o)
+
+                        def digits(qs):
+                            """Whether strokes together are the size of a number, lettered
+                            level on the sheet or along the line."""
+                            pts = [v for q in qs for v in q["pts"]]
+                            gb = bbox_of(pts)
+                            das = [v[0] * u[0] + v[1] * u[1] for v in pts]
+                            dps = [-v[0] * u[1] + v[1] * u[0] for v in pts]
+                            return any(w <= 0.46 and 0.1 <= h <= 0.185 for w, h in (
+                                (gb[2] - gb[0], gb[3] - gb[1]), (max(das) - min(das), max(dps) - min(dps))))
+                        if not digits(group):
+                            # too big together: of the band's own strokes, the ones that
+                            # stand as a number by themselves (the bits of an arrow do not)
+                            group, left = [], list(seeds)
+                            while left:
+                                part, frontier = [left.pop()], []
+                                frontier.append(part[0])
+                                while frontier:
+                                    q = frontier.pop()
+                                    for o in list(left):
+                                        ob, qb = o["bbox"], q["bbox"]
+                                        if max(ob[0], qb[0]) - min(ob[2], qb[2]) <= 0.045 and \
+                                                max(ob[1], qb[1]) - min(ob[3], qb[3]) <= 0.045:
+                                            left.remove(o); part.append(o); frontier.append(o)
+                                if digits(part):
+                                    group += part
+                        for q in group:
+                            q["dest"] = "drop:station-number"
+                        if group and n_spot in beyond:
+                            al["stations"].append(beyond[n_spot])
             for along, m, half in (al["ticks"] if text_mode != "strokes" or al.get("hinted") else []):
                 for p in pgrid.near((m[0], m[1], m[0], m[1]), 0.02):
                     if p["dest"] is None and len(p["pts"]) == 2 and \
@@ -1034,7 +1298,7 @@ def digitise(ppm_id, rel, extract, cfg):
     return {"id": ppm_id, "rel": rel, "family": fam, "kind": kind, "fpi": fpi,
             "twist": twist, "twist_how": twist_how, "calibration": [s, ox, oy], "calibration_how": how,
             "lw_scale": lw_scale, "template": bool(template), "fields": fields, "text_mode": text_mode,
-            "runs": runs, "paths": paths, "callouts": callouts,
+            "runs": runs, "paths": paths, "callouts": callouts, "lettering": lettering,
             "drawn_title": text_mode == "strokes" and template,
             "aligns": [dict({k: v for k, v in al.items() if k != "chain"}, length=al["chain"].length())
                        for al in aligns],

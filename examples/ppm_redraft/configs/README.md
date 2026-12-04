@@ -18,6 +18,9 @@ optional. Without a file, a sheet gets the defaults below.
 | `lw_scale` | Factor on every line width and dash, for PDFs drawn with inflated widths. | when the median width is over 3 (device units), 0.4 / the thinnest common width; else 1 |
 | `char_map` | Extra text-layer character replacements, e.g. `{"Ã": "°"}`. | none |
 | `no_alignments` | `true` skips rebuilding alignments from centerlines. | false |
+| `stations` | `[{"name", "ticks": [[x, y, station], [x, y, station]]}]`: two station ticks read off a sheet whose station numbers are strokes. The line is named and numbered from them, the drawn numbers go, and the engine letters the stationing. | none |
+| `callouts` | Notes with a leader, read off a `strokes` sheet by eye: `[{"text", "box": [x0, y0, x1, y1], "h", "end": [x, y], "tips": [[x, y], …]}]`: the words, the box the published lettering stands in, the letter height, where the leader meets the note, and the points it touches (the callout's own first). The strokes, the leader and its arrowheads go; the note is placed with `place_callout`. A note that is not where its entry says is an error. `also` records a second, separate leader that is not redrawn. | none |
+| `lettering` | Labels drawn as strokes that name the line, the route or a station, read off the sheet so that they stand as text: `[{"text", "at": [x, y], "rot", "len", "ht", "h"}]`: the words, where the baseline starts, the angle, the run and height of the strokes on the sheet, the letter height. An entry with no words only removes its strokes. | none |
 | `skip` + `reason` | Leave the sheet out, with the reason in the manifest. | — |
 
 Example (`PPM-130.json`):
