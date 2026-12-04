@@ -104,6 +104,11 @@ of conversations per training set and level into ``results/training/``,
 ``tools.json`` and ``summary.json``; ``scripts/training_tokens.py`` counts
 their tokens with the subject model's tokenizer (``tokens.json``); ``card``
 writes the dataset card, ``benchmarks/training/DATASET_CARD.md``.
+
+``lean`` writes a second copy of that folder, ``results/training-lean``, with
+every assistant turn's narration cut to its worked sums (``trajectories.lean``):
+the same file names, ids and order, so a draw on one folder is the same draw on
+the other.  ``convert --lean`` cuts the files it wrote.
 """
 from __future__ import annotations
 
@@ -1265,6 +1270,24 @@ def _first_headers(out: Path, sets: dict) -> List[dict]:
 
 # ------------------------------------------------------------ CLI
 
+def _lean(source: Path, out: Optional[Path], sets: Sequence[str], jobs: int, audit: bool = True) -> int:
+    """Write the lean copy of ``source`` (``trajectories.lean.run``) and say what was cut."""
+    from roaddraft.trajectories import lean
+    try:
+        made = lean.run(source, out, sets=sets, jobs=jobs, audit=audit)
+    except (ValueError, FileNotFoundError) as why:
+        print(f"lean: {why}", file=sys.stderr)
+        return 2
+    total = lean.totals(made["files"])
+    cut = 100.0 * (1 - total["chars_lean"] / total["chars"]) if total["chars"] else 0.0
+    print(f"{total['conversations']} lean conversations written to {made['out']}: narration "
+          f"{total['chars']} -> {total['chars_lean']} characters ({cut:.1f}% cut), "
+          f"{total['steps']} steps kept, {total['silent']} of {total['turns']} turns say nothing"
+          + (f"; {total['whole']} left whole, their cut lost shown work (summary.json)"
+             if total["whole"] else ""))
+    return 0
+
+
 def main(argv=None) -> int:
     from roaddraft.eval import taskset as tasksets
     parser = argparse.ArgumentParser(prog="python -m roaddraft.trajectories.conversations",
@@ -1289,6 +1312,19 @@ def main(argv=None) -> int:
     c.add_argument("--no-faults", dest="faults", action="store_const", const=None,
                    default=argparse.SUPPRESS,
                    help="convert the references only")
+    c.add_argument("--lean", type=Path, nargs="?", const=True, default=None, metavar="DIR",
+                   help="also write the lean copy of the files converted (trajectories.lean: the "
+                        "narration cut to its worked sums) under DIR (default: <out>-lean)")
+    n = sub.add_parser("lean", help="conversations -> a second copy with the narration cut to its "
+                                    "worked sums (same files, ids and order)")
+    n.add_argument("--source", type=Path, default=OUT, help="the conversations: convert's --out")
+    n.add_argument("--out", type=Path, help="the lean folder (default: <source>-lean)")
+    n.add_argument("--sets", nargs="*", default=[],
+                   help="file-name globs, e.g. 'd1-train-real-*' (default: every file)")
+    n.add_argument("--jobs", type=int, default=max(1, min(6, (os.cpu_count() or 2) - 2)))
+    n.add_argument("--no-audit", dest="audit", action="store_false",
+                   help="do not hold each copy to the keep rule (the audit finds nothing on the "
+                        "lean copy that it does not find on the original)")
     r = sub.add_parser("rollouts", help="a model's run on a T2 round's manifest -> conversations "
                                         "(kept: submitted and re-scored 100)")
     r.add_argument("run_dir", type=Path, help="the run folder, results/<run_id>")
@@ -1312,7 +1348,15 @@ def main(argv=None) -> int:
         dropped = sum(sum(t["dropped"].values()) for t in summary["sets"].values())
         print(f"{kept} conversations written to {args.out}, {dropped} dropped, "
               f"{len(summary['tools'])} tool set(s), {summary['seconds']} s")
+        if args.lean is not None:
+            # the files this call wrote: their tallies carry this call's stamp (_stamped)
+            wrote = [t["file"] for t in summary["sets"].values()
+                     if t.get("made_at") == summary["made_at"]]
+            if wrote:
+                return _lean(args.out, None if args.lean is True else args.lean, wrote, args.jobs)
         return 0
+    if args.command == "lean":
+        return _lean(args.source, args.out, args.sets, args.jobs, args.audit)
     if args.command == "rollouts":
         try:
             summary = run_rollouts(args.run_dir, args.taskset, args.out, args.tasksets_root,
