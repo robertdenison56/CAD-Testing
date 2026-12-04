@@ -10,12 +10,13 @@ Caltrans PPM example sheet **SC-9** (STAGE 1), redrafted as a RoadDraft file set
 | `0000000000ma009.pdf` / `.dxf` / `.png` | Plot, CAD exchange, render |
 | `0000000000ma009-overlay.png` | Check: published sheet blue, redraft red, black where they agree |
 
-Callouts: 0 placed in sheet view with `place_callout` (0 at a stated station and offset of a rebuilt alignment, 0 at the element the published leader touches, 0 at a point).
+Callouts: 5 placed in sheet view with `place_callout` (0 at a stated station and offset of a rebuilt alignment, 4 at the element the published leader touches, 1 at a point).
 
 ## Notes
 
 - No drainage is drawn on this sheet, so there is no AA02.
 - The PDF's text layer is OCR and does not line up with the drawn lettering, so the lettering is kept as the drawn strokes (S-TEXT-* layers) and leaders as linework; the text layer is only read for the title block.
+- The 5 notes with a leader are the exception: each was read off the published sheet into the sheet's config (`callouts`: its words, the box its lettering stands in, the points its leader touches) and is placed as a callout where its strokes and leader were.
 - Coordinates: the example prints none; the model sits on a local datum (sheet centre at E 10,000 N 10,000), turned by the view twist set in the sheet's config.
 - Text heights are the Caltrans values; RoadDraft's renderer draws a height as the font size, so the PNG/PDF lettering looks smaller than the Caltrans font.
 

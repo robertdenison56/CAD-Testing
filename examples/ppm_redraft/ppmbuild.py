@@ -181,15 +181,17 @@ class Doc:
 
 
 class Xf:
-    """sheet inches <-> model feet for a plan sheet"""
-    def __init__(self, fpi, twist):
+    """sheet inches <-> model feet for a plan sheet (``origin``: the model point under the
+    sheet point SHEET0, MODEL0 unless a varied sheet moves its datum: vary.py)"""
+    def __init__(self, fpi, twist, origin=None):
         self.fpi, self.twist = fpi, twist
+        self.origin = tuple(origin) if origin else MODEL0
 
     def to_model(self, p):
         t = math.radians(-self.twist)
         dx, dy = (p[0] - SHEET0[0]) * self.fpi, (p[1] - SHEET0[1]) * self.fpi
-        return [MODEL0[0] + dx * math.cos(t) - dy * math.sin(t),
-                MODEL0[1] + dx * math.sin(t) + dy * math.cos(t)]
+        return [self.origin[0] + dx * math.cos(t) - dy * math.sin(t),
+                self.origin[1] + dx * math.sin(t) + dy * math.cos(t)]
 
 
 def draw(d, space, pts, layer, closed=False, lt=None, fill=False, xf=None):
@@ -332,12 +334,12 @@ def upright(rot):
 
 def build_bases(dig, out, names, title):
     s = dig["calibration"][0]
-    xf = Xf(dig["fpi"], dig["twist"])
+    xf = Xf(dig["fpi"], dig["twist"], dig.get("model0"))
     project = names[0]
     made = {}
     runs = dig["runs"]
-    desc_tail = (f" Local datum: sheet point ({SHEET0[0]}, {SHEET0[1]}) at E {MODEL0[0]:,.0f} "
-                 f"N {MODEL0[1]:,.0f}, view twist {dig['twist']:.4f} deg (the example prints no "
+    desc_tail = (f" Local datum: sheet point ({SHEET0[0]}, {SHEET0[1]}) at E {xf.origin[0]:,.0f} "
+                 f"N {xf.origin[1]:,.0f}, view twist {dig['twist']:.4f} deg (the example prints no "
                  f"coordinates).")
     # ------------------------------------------------------------- bb01
     bbp = [p for p in dig["paths"] if p["dest"] == "bb01"]
@@ -597,7 +599,7 @@ def build_sheet(dig, out, names, title, bases):
     sheet = re.sub(r"[^A-Za-z0-9 ._-]", "", sid).strip() or f"{code.upper()}-{num}"
     s = dig["calibration"][0]
     plan = dig["kind"] == "plan"
-    xf = Xf(dig["fpi"], dig["twist"]) if plan else None
+    xf = Xf(dig["fpi"], dig["twist"], dig.get("model0")) if plan else None
     d = Doc(title, out)
     path = out / f"{project}{code}{num}.rdraft"
     d.run("set_meta", {"updates": {"description":
@@ -661,11 +663,12 @@ def build_sheet(dig, out, names, title, bases):
     # ---------------------------------------------------- callouts
     runs = {r["id"]: r for r in dig["runs"]}
     report = {"anchor": 0, "entity": 0, "point": 0}
-    if dig["text_mode"] == "layer":
+    if dig["text_mode"] == "layer" or dig["callouts"]:
         lay = S("S-ANNO-CALL", 0.18, "Callouts")
         aligned = bases.get("_aligns", [])
         for c in dig["callouts"]:
-            lines = [runs[i] for i in c["lines"]]
+            hand = bool(c.get("hand"))       # a note entered in the sheet's config (ppmsheet.hand_callouts)
+            lines = [c["top"]] if hand else [runs[i] for i in c["lines"]]
             h = snap_h(lines[0]["h"])
             leg = c["landing"]
             outer = c["text_end"]
@@ -675,6 +678,12 @@ def build_sheet(dig, out, names, title, bases):
             if len(c["tips"]) > 1:
                 tip, branches = split_leader(dig, c)
             rotated = abs(lines[0]["rot"]) > 1.0
+            # the engine runs a callout's shoulder from the note toward its target.  A
+            # published landing that leaves the note the other way (an underline whose
+            # leader drops from the far end and comes back under the words) is kept as
+            # drawn, the way a turned note's is
+            if hand and math.dist(outer, elbow) > 1e-6 and (tip[0] <= outer[0]) != (elbow[0] < outer[0]):
+                rotated = True
             # a callout lettered at an angle keeps its landing as drawn: the engine's
             # shoulder is horizontal, so the leader runs to the elbow and the landing is
             # drawn beside it
@@ -716,10 +725,15 @@ def build_sheet(dig, out, names, title, bases):
                 if ent.get("type") == "text":
                     top = lines[0]
                     d.run("modify_entity", {"id": eid, "changes": {
-                        "position": [top["x"], top["y"] + h], "halign": "left", "valign": "top",
-                        "rotation_deg": top["rot"]}})
+                        "position": [top["x"], top["y"] + h], "halign": c.get("halign", "left"),
+                        "valign": "top", "rotation_deg": top["rot"]}})
             for p in branches:
                 draw(d, sheet, p["pts"], lay)
+    # ---------------------------------------------------- labels entered by hand
+    for lab in dig.get("lettering") or []:
+        d.run("place_text", {"space": sheet, "position": [lab["x"], lab["y"]], "content": lab["text"],
+                             "height": snap_h(lab["h"]), "rotation_deg": lab["rot"], "halign": "left",
+                             "valign": "bottom", "layer": S("S-ANNO-NOTE", 0.25, "Sheet lettering")})
     d.save(path)
     return path, sheet, report
 
