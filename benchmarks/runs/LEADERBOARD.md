@@ -18,13 +18,13 @@ Track D closed on 2026-11-16: what the board found is written up in `docs/Track_
 | 2 | gpt-6.1-terra (medium) via codex · single · vague | medium | **71.0** | 2.0 | 92.8 | 90.5 | 28.6 | 92.9 | 72.1 | 5 of 5 |
 | 3 | claude-sonnet-5-5 (medium) via claude-code · single · vague | medium | **53.8** | 1.9 | 76.0 | 75.1 | 24.1 | 54.5 | 50.8 | 5 of 5 |
 | 4 | nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-NVFP4 · single · vague | thinking on | **49.8** | 1.9 | 82.4 | 76.7 | 4.5 | 41.7 | 55.8 | 5 of 5 |
-| 5 | Qwen/Qwen3.6-35B-A3B · single · vague | thinking on (default) | **46.9** | 1.9 | 76.3 | 70.5 | 8.0 | 39.2 | 51.1 | 5 of 5 |
-| 6 | gpt-6-luna (medium) via codex · single · vague | medium | **46.3** | 1.7 | 76.1 | 71.8 | 2.7 | 43.2 | 51.0 | 5 of 5 |
-| 7 | openai/gpt-oss-120b · single · vague | medium (default) | **40.7** | 1.9 | 70.3 | 67.6 | 3.4 † | 5.8 | 54.0 | 5 of 5 |
-| 8 | google/gemma-4-12b · single · vague | thinking on | **32.9** | 1.5 | 67.2 | 59.0 | 0.0 | 3.0 | 37.5 | 5 of 5 |
-| 9 | qwen/qwen3.5-9b · single · vague | default | **32.5** | 1.7 | 62.6 | 59.6 | 0.9 | 9.4 | 33.5 | 5 of 5 |
-| 10 | mistralai/Mistral-Small-4-119B-2603-NVFP4 · single · vague | high | **31.3** | 1.8 | 64.0 | 56.0 | 2.7 | 1.6 | 33.7 | 5 of 5 |
-|  | google/gemma-4-31B-it · single · vague | thinking on | – | – | 80.1 | 73.7 | 1.8 | – | – | 3 of 5 |
+| 5 | google/gemma-4-31B-it · single · vague | thinking on | **49.4** | 1.7 | 80.1 | 73.7 | 1.8 | 55.6 | 54.2 | 5 of 5 |
+| 6 | Qwen/Qwen3.6-35B-A3B · single · vague | thinking on (default) | **46.9** | 1.9 | 76.3 | 70.5 | 8.0 | 39.2 | 51.1 | 5 of 5 |
+| 7 | gpt-6-luna (medium) via codex · single · vague | medium | **46.3** | 1.7 | 76.1 | 71.8 | 2.7 | 43.2 | 51.0 | 5 of 5 |
+| 8 | openai/gpt-oss-120b · single · vague | medium (default) | **40.7** | 1.9 | 70.3 | 67.6 | 3.4 † | 5.8 | 54.0 | 5 of 5 |
+| 9 | google/gemma-4-12b · single · vague | thinking on | **32.9** | 1.5 | 67.2 | 59.0 | 0.0 | 3.0 | 37.5 | 5 of 5 |
+| 10 | qwen/qwen3.5-9b · single · vague | default | **32.5** | 1.7 | 62.6 | 59.6 | 0.9 | 9.4 | 33.5 | 5 of 5 |
+| 11 | mistralai/Mistral-Small-4-119B-2603-NVFP4 · single · vague | high | **31.3** | 1.8 | 64.0 | 56.0 | 2.7 | 1.6 | 33.7 | 5 of 5 |
 |  | gpt-6-astra (medium) via codex · single · vague | medium | – | – | 96.6 | 88.3 | – | – | – | 2 of 5 |
 |  | qwen/qwen3.5-9b · single · vague · system extra conventions-v1@89b9a471 | default | – | – | 64.3 | 65.3 | – | – | – | 2 of 5 |
 |  | zai-org/glm-4.6v-flash · single · vague | default | – | – | 25.2 | 13.6 | – | – | – | 2 of 5 |
@@ -152,14 +152,15 @@ Notes on `hard-pilots`:
 |---:|---|---|---:|---|---:|---:|---:|---:|---:|---|---|
 | 1 | claude-opus-5-5 (medium) via claude-code · single · vague | medium | **93.7** | 93.1–94.3 | 93.7 | 0% | 6% | 0% | $1.09 | 100 × 1 | `e3-d1-test-hard-claude-opus-5-5-claude-code-medium-single-vague-v3` |
 | 2 | gpt-6.1-terra (medium) via codex · single · vague | medium | **92.9** | 90.7–94.3 | 92.9 | 0% | 11% | 0% | – | 100 × 1 | `e3-d1-test-hard-gpt-6.1-terra-codex-medium-single-vague-v3` |
-| 3 | claude-sonnet-5-5 (medium) via claude-code · single · vague | medium | **54.5** | 49.4–59.5 | 72.5 | 23% | 0% | 0% | $0.584 | 100 × 1 | `e3-d1-test-hard-claude-sonnet-5-5-claude-code-medium-single-vague-v3` |
-| 4 | gpt-6-luna (medium) via codex · single · vague | medium | **43.2** | 37.8–48.4 | 54.7 | 21% | 0% | 3% | – | 100 × 1 | `e3-d1-test-hard-gpt-6-luna-codex-medium-single-vague-v3` |
-| 5 | nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-NVFP4 · single · vague | thinking on | **41.7** | 34.5–48.6 | 71.0 | 43% | 0% | 1% | – | 100 × 1 | `e3-d1-test-hard-nemotron-3.5-super-vl-single-vague-v3` |
-| 6 | Qwen/Qwen3.6-35B-A3B · single · vague | thinking on (default) | **39.2** | 32.5–46.2 | 67.9 | 43% | 0% | 0% | – | 100 × 1 | `e3-d1-test-hard-qwen3.6-35b-a3b-single-vague-v3` |
-| 7 | qwen/qwen3.5-9b · single · vague | default | **9.4** | 6.4–12.7 | 37.7 | 65% | 0% | 0% | – | 100 × 1 | `e3-d1-test-hard-qwen3.5-9b-q4km-lms-single-vague-v3` |
-| 8 | openai/gpt-oss-120b · single · vague | medium (default) | **5.8** | 3.1–8.8 | 56.1 | 86% | 0% | 1% | – | 100 × 1 | `e3-d1-test-hard-gpt-oss-120b-single-vague-v3` |
-| 9 | google/gemma-4-12b · single · vague | thinking on | **3.0** | 1.2–5.2 | 52.9 | 90% | 0% | 2% | – | 100 × 1 | `e3-d1-test-hard-gemma-4-12b-q8-lms-single-vague-v3` |
-| 10 | mistralai/Mistral-Small-4-119B-2603-NVFP4 · single · vague | high | **1.6** | 0.2–3.3 | 50.2 | 96% | 0% | 3% | – | 100 × 1 | `e3-d1-test-hard-mistral-small-4-single-vague-v3` |
+| 3 | google/gemma-4-31B-it · single · vague | thinking on | **55.6** | 49.4–61.7 | 72.4 | 24% | 0% | 1% | – | 100 × 1 | `e3-d1-test-hard-gemma-4-31b-single-vague-v3` |
+| 4 | claude-sonnet-5-5 (medium) via claude-code · single · vague | medium | **54.5** | 49.4–59.5 | 72.5 | 23% | 0% | 0% | $0.584 | 100 × 1 | `e3-d1-test-hard-claude-sonnet-5-5-claude-code-medium-single-vague-v3` |
+| 5 | gpt-6-luna (medium) via codex · single · vague | medium | **43.2** | 37.8–48.4 | 54.7 | 21% | 0% | 3% | – | 100 × 1 | `e3-d1-test-hard-gpt-6-luna-codex-medium-single-vague-v3` |
+| 6 | nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-NVFP4 · single · vague | thinking on | **41.7** | 34.5–48.6 | 71.0 | 43% | 0% | 1% | – | 100 × 1 | `e3-d1-test-hard-nemotron-3.5-super-vl-single-vague-v3` |
+| 7 | Qwen/Qwen3.6-35B-A3B · single · vague | thinking on (default) | **39.2** | 32.5–46.2 | 67.9 | 43% | 0% | 0% | – | 100 × 1 | `e3-d1-test-hard-qwen3.6-35b-a3b-single-vague-v3` |
+| 8 | qwen/qwen3.5-9b · single · vague | default | **9.4** | 6.4–12.7 | 37.7 | 65% | 0% | 0% | – | 100 × 1 | `e3-d1-test-hard-qwen3.5-9b-q4km-lms-single-vague-v3` |
+| 9 | openai/gpt-oss-120b · single · vague | medium (default) | **5.8** | 3.1–8.8 | 56.1 | 86% | 0% | 1% | – | 100 × 1 | `e3-d1-test-hard-gpt-oss-120b-single-vague-v3` |
+| 10 | google/gemma-4-12b · single · vague | thinking on | **3.0** | 1.2–5.2 | 52.9 | 90% | 0% | 2% | – | 100 × 1 | `e3-d1-test-hard-gemma-4-12b-q8-lms-single-vague-v3` |
+| 11 | mistralai/Mistral-Small-4-119B-2603-NVFP4 · single · vague | high | **1.6** | 0.2–3.3 | 50.2 | 96% | 0% | 3% | – | 100 × 1 | `e3-d1-test-hard-mistral-small-4-single-vague-v3` |
 
 **Cost subset `cost5` on `d1-test-hard`, vague prompt: partial runs, to save cost.** 25 of the set's 100 tasks, 5 of each task type (every task of a smaller type), the fixed draw in `benchmarks/tasksets/cost-subsets.json`; only Runpod runs rank here, and only when they hold every task of the subset with none in error or unfinished. Each full run of the set is re-scored on the same 25 tasks so the rows compare; a subset score is not comparable with a full-set score above.
 
@@ -168,14 +169,15 @@ Notes on `hard-pilots`:
 | 1 | claude-opus-5-5 (medium) via claude-code · single · vague | medium | **94.4** | 92.9–95.7 | 25 × 1 | full run, re-scored on the subset's 25 | `e3-d1-test-hard-claude-opus-5-5-claude-code-medium-single-vague-v3` |
 | 2 | gpt-6.1-terra (medium) via codex · single · vague | medium | **90.2** | 82.0–95.0 | 25 × 1 | full run, re-scored on the subset's 25 | `e3-d1-test-hard-gpt-6.1-terra-codex-medium-single-vague-v3` |
 | 3 | claude-sonnet-5-5 (medium) via claude-code · single · vague | medium | **51.1** | 41.2–61.4 | 25 × 1 | full run, re-scored on the subset's 25 | `e3-d1-test-hard-claude-sonnet-5-5-claude-code-medium-single-vague-v3` |
-| 4 | gpt-6-luna (medium) via codex · single · vague | medium | **47.2** | 38.7–55.0 | 25 × 1 | full run, re-scored on the subset's 25 | `e3-d1-test-hard-gpt-6-luna-codex-medium-single-vague-v3` |
-| 5 | nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-NVFP4 · single · vague | thinking on | **45.5** | 34.0–56.7 | 25 × 1 | full run, re-scored on the subset's 25 | `e3-d1-test-hard-nemotron-3.5-super-vl-single-vague-v3` |
-| 6 | Qwen/Qwen3.6-35B-A3B · single · vague | thinking on (default) | **41.7** | 29.1–54.2 | 25 × 1 | subset run (25 of 100) | `e3-d1-test-hard-qwen3.6-35b-a3b-single-vague-cost5-v3` |
-| 7 | Qwen/Qwen3.6-35B-A3B · single · vague | thinking on (default) | **41.7** | 29.1–54.2 | 25 × 1 | full run, re-scored on the subset's 25 | `e3-d1-test-hard-qwen3.6-35b-a3b-single-vague-v3` |
-| 8 | qwen/qwen3.5-9b · single · vague | default | **13.4** | 8.4–18.1 | 25 × 1 | full run, re-scored on the subset's 25 | `e3-d1-test-hard-qwen3.5-9b-q4km-lms-single-vague-v3` |
-| 9 | openai/gpt-oss-120b · single · vague | medium (default) | **9.6** | 4.4–15.7 | 25 × 1 | full run, re-scored on the subset's 25 | `e3-d1-test-hard-gpt-oss-120b-single-vague-v3` |
-| 10 | google/gemma-4-12b · single · vague | thinking on | **3.3** | 0.0–8.0 | 25 × 1 | full run, re-scored on the subset's 25 | `e3-d1-test-hard-gemma-4-12b-q8-lms-single-vague-v3` |
-| 11 | mistralai/Mistral-Small-4-119B-2603-NVFP4 · single · vague | high | **2.5** | 0.0–7.4 | 25 × 1 | full run, re-scored on the subset's 25 | `e3-d1-test-hard-mistral-small-4-single-vague-v3` |
+| 4 | google/gemma-4-31B-it · single · vague | thinking on | **50.6** | 39.0–61.4 | 25 × 1 | full run, re-scored on the subset's 25 | `e3-d1-test-hard-gemma-4-31b-single-vague-v3` |
+| 5 | gpt-6-luna (medium) via codex · single · vague | medium | **47.2** | 38.7–55.0 | 25 × 1 | full run, re-scored on the subset's 25 | `e3-d1-test-hard-gpt-6-luna-codex-medium-single-vague-v3` |
+| 6 | nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-NVFP4 · single · vague | thinking on | **45.5** | 34.0–56.7 | 25 × 1 | full run, re-scored on the subset's 25 | `e3-d1-test-hard-nemotron-3.5-super-vl-single-vague-v3` |
+| 7 | Qwen/Qwen3.6-35B-A3B · single · vague | thinking on (default) | **41.7** | 29.1–54.2 | 25 × 1 | subset run (25 of 100) | `e3-d1-test-hard-qwen3.6-35b-a3b-single-vague-cost5-v3` |
+| 8 | Qwen/Qwen3.6-35B-A3B · single · vague | thinking on (default) | **41.7** | 29.1–54.2 | 25 × 1 | full run, re-scored on the subset's 25 | `e3-d1-test-hard-qwen3.6-35b-a3b-single-vague-v3` |
+| 9 | qwen/qwen3.5-9b · single · vague | default | **13.4** | 8.4–18.1 | 25 × 1 | full run, re-scored on the subset's 25 | `e3-d1-test-hard-qwen3.5-9b-q4km-lms-single-vague-v3` |
+| 10 | openai/gpt-oss-120b · single · vague | medium (default) | **9.6** | 4.4–15.7 | 25 × 1 | full run, re-scored on the subset's 25 | `e3-d1-test-hard-gpt-oss-120b-single-vague-v3` |
+| 11 | google/gemma-4-12b · single · vague | thinking on | **3.3** | 0.0–8.0 | 25 × 1 | full run, re-scored on the subset's 25 | `e3-d1-test-hard-gemma-4-12b-q8-lms-single-vague-v3` |
+| 12 | mistralai/Mistral-Small-4-119B-2603-NVFP4 · single · vague | high | **2.5** | 0.0–7.4 | 25 × 1 | full run, re-scored on the subset's 25 | `e3-d1-test-hard-mistral-small-4-single-vague-v3` |
 
 Notes on `d1-test-hard`:
 
@@ -190,13 +192,14 @@ Notes on `d1-test-hard`:
 | 1 | claude-opus-5-5 (medium) via claude-code · single · vague | medium | **77.6** | 72.7–82.3 | 81.9 ± 11.7 (n 20) | 91.7 ± 4.2 (n 41) | 60.6 ± 9.3 (n 39) | 83.0 | 7% | 1% | 0% | $0.958 | 100 × 1 | `e3-d1-real-hard-claude-opus-5-5-claude-code-medium-single-vague-v3` |
 | 2 | gpt-6.1-terra (medium) via codex · single · vague | medium | **72.1** | 66.7–77.0 | 78.9 ± 17.3 (n 20) | 92.2 ± 3.9 (n 41) | 47.5 ± 8.3 (n 39) | 74.9 | 4% | 8% | 0% | – | 100 × 1 | `e3-d1-real-hard-gpt-6.1-terra-codex-medium-single-vague-v3` |
 | 3 | nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-NVFP4 · single · vague | thinking on | **55.8** | 52.7–58.8 | 66.2 ± 8.4 (n 20) | 72.5 ± 2.3 (n 41) | 33.0 ± 6.0 (n 39) | 57.4 | 5% | 0% | 1% | – | 100 × 1 | `e3-d1-real-hard-nemotron-3.5-super-vl-single-vague-v3` |
-| 4 | openai/gpt-oss-120b · single · vague | medium (default) | **54.0** | 50.4–57.4 | 70.1 ± 7.4 (n 20) | 60.7 ± 4.9 (n 41) | 38.6 ± 6.3 (n 39) | 55.9 | 4% | 0% | 2% | – | 100 × 1 | `e3-d1-real-hard-gpt-oss-120b-single-vague-v3` |
-| 5 | Qwen/Qwen3.6-35B-A3B · single · vague | thinking on (default) | **51.1** | 48.6–53.6 | 65.3 ± 3.8 (n 20) | 71.4 ± 2.5 (n 41) | 22.5 ± 5.5 (n 39) | 52.8 | 9% | 0% | 1% | – | 100 × 1 | `e3-d1-real-hard-qwen3.6-35b-a3b-single-vague-v3` |
-| 6 | gpt-6-luna (medium) via codex · single · vague | medium | **51.0** | 47.8–54.4 | 60.3 ± 7.0 (n 20) | 69.1 ± 3.6 (n 41) | 27.3 ± 6.4 (n 39) | 54.3 | 7% | 0% | 2% | – | 100 × 1 | `e3-d1-real-hard-gpt-6-luna-codex-medium-single-vague-v3` |
-| 7 | claude-sonnet-5-5 (medium) via claude-code · single · vague | medium | **50.8** | 47.2–54.0 | 60.9 ± 6.5 (n 20) | 65.2 ± 4.1 (n 41) | 30.4 ± 6.8 (n 39) | 56.1 | 11% | 0% | 0% | $0.465 | 100 × 1 | `e3-d1-real-hard-claude-sonnet-5-5-claude-code-medium-single-vague-v3` |
-| 8 | google/gemma-4-12b · single · vague | thinking on | **37.5** | 34.8–40.2 | 51.6 ± 3.7 (n 20) | 45.8 ± 4.8 (n 41) | 21.6 ± 4.6 (n 39) | 39.3 | 7% | 0% | 3% | – | 100 × 1 | `e3-d1-real-hard-gemma-4-12b-q8-lms-single-vague-v3` |
-| 9 | mistralai/Mistral-Small-4-119B-2603-NVFP4 · single · vague | high | **33.7** | 30.1–37.2 | 47.4 ± 8.4 (n 20) | 45.5 ± 6.2 (n 41) | 14.2 ± 4.8 (n 39) | 34.6 | 4% | 0% | 2% | – | 100 × 1 | `e3-d1-real-hard-mistral-small-4-single-vague-v3` |
-| 10 | qwen/qwen3.5-9b · single · vague | default | **33.5** | 30.6–36.2 | 50.9 ± 6.1 (n 20) | 42.5 ± 4.8 (n 41) | 15.0 ± 3.8 (n 39) | 34.2 | 3% | 0% | 0% | – | 100 × 1 | `e3-d1-real-hard-qwen3.5-9b-q4km-lms-single-vague-v3` |
+| 4 | google/gemma-4-31B-it · single · vague | thinking on | **54.2** | 51.5–56.9 | 81.6 ± 2.6 (n 20) | 77.7 ± 2.4 (n 41) | 15.3 ± 6.2 (n 39) | 62.2 | 22% | 0% | 0% | – | 100 × 1 | `e3-d1-real-hard-gemma-4-31b-single-vague-v3` |
+| 5 | openai/gpt-oss-120b · single · vague | medium (default) | **54.0** | 50.4–57.4 | 70.1 ± 7.4 (n 20) | 60.7 ± 4.9 (n 41) | 38.6 ± 6.3 (n 39) | 55.9 | 4% | 0% | 2% | – | 100 × 1 | `e3-d1-real-hard-gpt-oss-120b-single-vague-v3` |
+| 6 | Qwen/Qwen3.6-35B-A3B · single · vague | thinking on (default) | **51.1** | 48.6–53.6 | 65.3 ± 3.8 (n 20) | 71.4 ± 2.5 (n 41) | 22.5 ± 5.5 (n 39) | 52.8 | 9% | 0% | 1% | – | 100 × 1 | `e3-d1-real-hard-qwen3.6-35b-a3b-single-vague-v3` |
+| 7 | gpt-6-luna (medium) via codex · single · vague | medium | **51.0** | 47.8–54.4 | 60.3 ± 7.0 (n 20) | 69.1 ± 3.6 (n 41) | 27.3 ± 6.4 (n 39) | 54.3 | 7% | 0% | 2% | – | 100 × 1 | `e3-d1-real-hard-gpt-6-luna-codex-medium-single-vague-v3` |
+| 8 | claude-sonnet-5-5 (medium) via claude-code · single · vague | medium | **50.8** | 47.2–54.0 | 60.9 ± 6.5 (n 20) | 65.2 ± 4.1 (n 41) | 30.4 ± 6.8 (n 39) | 56.1 | 11% | 0% | 0% | $0.465 | 100 × 1 | `e3-d1-real-hard-claude-sonnet-5-5-claude-code-medium-single-vague-v3` |
+| 9 | google/gemma-4-12b · single · vague | thinking on | **37.5** | 34.8–40.2 | 51.6 ± 3.7 (n 20) | 45.8 ± 4.8 (n 41) | 21.6 ± 4.6 (n 39) | 39.3 | 7% | 0% | 3% | – | 100 × 1 | `e3-d1-real-hard-gemma-4-12b-q8-lms-single-vague-v3` |
+| 10 | mistralai/Mistral-Small-4-119B-2603-NVFP4 · single · vague | high | **33.7** | 30.1–37.2 | 47.4 ± 8.4 (n 20) | 45.5 ± 6.2 (n 41) | 14.2 ± 4.8 (n 39) | 34.6 | 4% | 0% | 2% | – | 100 × 1 | `e3-d1-real-hard-mistral-small-4-single-vague-v3` |
+| 11 | qwen/qwen3.5-9b · single · vague | default | **33.5** | 30.6–36.2 | 50.9 ± 6.1 (n 20) | 42.5 ± 4.8 (n 41) | 15.0 ± 3.8 (n 39) | 34.2 | 3% | 0% | 0% | – | 100 × 1 | `e3-d1-real-hard-qwen3.5-9b-q4km-lms-single-vague-v3` |
 
 Question groups (`tasks.types.REAL_GROUPS`, the real-sheet counterpart of the probe board's tiers; `d1-real` draws 25 tasks a group): Letter = letter alignment data (`real-stationing`, `real-bearings`, `real-callouts`, `real-curve-table`, `real-alignment-data`); Sheet = produce the sheet (`real-attach-reference`, `real-title-block`, `real-sheet-setup`, `real-annotate-sheet`, `real-plan-sheet`); Job = the whole job (`real-sheet-job`, `real-annotate-job`). Each cell is the effective mean over the row's tasks in that group ± its 95% half-width, with the number of tasks it rests on.
 
@@ -206,15 +209,16 @@ Question groups (`tasks.types.REAL_GROUPS`, the real-sheet counterpart of the pr
 |---:|---|---|---:|---|---|---|---|
 | 1 | claude-opus-5-5 (medium) via claude-code · single · vague | medium | **72.2** | 60.5–83.1 | 25 × 1 | full run, re-scored on the subset's 25 | `e3-d1-real-hard-claude-opus-5-5-claude-code-medium-single-vague-v3` |
 | 2 | gpt-6.1-terra (medium) via codex · single · vague | medium | **59.2** | 48.3–70.4 | 25 × 1 | full run, re-scored on the subset's 25 | `e3-d1-real-hard-gpt-6.1-terra-codex-medium-single-vague-v3` |
-| 3 | openai/gpt-oss-120b · single · vague | medium (default) | **51.9** | 44.2–58.5 | 25 × 1 | full run, re-scored on the subset's 25 | `e3-d1-real-hard-gpt-oss-120b-single-vague-v3` |
-| 4 | Qwen/Qwen3.6-35B-A3B · single · vague | thinking on (default) | **50.6** | 46.3–55.5 | 25 × 1 | full run, re-scored on the subset's 25 | `e3-d1-real-hard-qwen3.6-35b-a3b-single-vague-v3` |
-| 5 | Qwen/Qwen3.6-35B-A3B · single · vague | thinking on (default) | **50.6** | 46.3–55.6 | 25 × 1 | subset run (25 of 100) | `e3-d1-real-hard-qwen3.6-35b-a3b-single-vague-cost5-v3` |
-| 6 | nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-NVFP4 · single · vague | thinking on | **49.5** | 41.4–57.5 | 25 × 1 | full run, re-scored on the subset's 25 | `e3-d1-real-hard-nemotron-3.5-super-vl-single-vague-v3` |
-| 7 | claude-sonnet-5-5 (medium) via claude-code · single · vague | medium | **47.6** | 39.7–55.0 | 25 × 1 | full run, re-scored on the subset's 25 | `e3-d1-real-hard-claude-sonnet-5-5-claude-code-medium-single-vague-v3` |
-| 8 | gpt-6-luna (medium) via codex · single · vague | medium | **47.4** | 42.0–52.6 | 25 × 1 | full run, re-scored on the subset's 25 | `e3-d1-real-hard-gpt-6-luna-codex-medium-single-vague-v3` |
-| 9 | google/gemma-4-12b · single · vague | thinking on | **38.3** | 34.6–42.1 | 25 × 1 | full run, re-scored on the subset's 25 | `e3-d1-real-hard-gemma-4-12b-q8-lms-single-vague-v3` |
-| 10 | mistralai/Mistral-Small-4-119B-2603-NVFP4 · single · vague | high | **31.2** | 23.1–38.7 | 25 × 1 | full run, re-scored on the subset's 25 | `e3-d1-real-hard-mistral-small-4-single-vague-v3` |
-| 11 | qwen/qwen3.5-9b · single · vague | default | **26.9** | 22.2–32.2 | 25 × 1 | full run, re-scored on the subset's 25 | `e3-d1-real-hard-qwen3.5-9b-q4km-lms-single-vague-v3` |
+| 3 | google/gemma-4-31B-it · single · vague | thinking on | **53.0** | 48.9–57.7 | 25 × 1 | full run, re-scored on the subset's 25 | `e3-d1-real-hard-gemma-4-31b-single-vague-v3` |
+| 4 | openai/gpt-oss-120b · single · vague | medium (default) | **51.9** | 44.2–58.5 | 25 × 1 | full run, re-scored on the subset's 25 | `e3-d1-real-hard-gpt-oss-120b-single-vague-v3` |
+| 5 | Qwen/Qwen3.6-35B-A3B · single · vague | thinking on (default) | **50.6** | 46.3–55.5 | 25 × 1 | full run, re-scored on the subset's 25 | `e3-d1-real-hard-qwen3.6-35b-a3b-single-vague-v3` |
+| 6 | Qwen/Qwen3.6-35B-A3B · single · vague | thinking on (default) | **50.6** | 46.3–55.6 | 25 × 1 | subset run (25 of 100) | `e3-d1-real-hard-qwen3.6-35b-a3b-single-vague-cost5-v3` |
+| 7 | nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-NVFP4 · single · vague | thinking on | **49.5** | 41.4–57.5 | 25 × 1 | full run, re-scored on the subset's 25 | `e3-d1-real-hard-nemotron-3.5-super-vl-single-vague-v3` |
+| 8 | claude-sonnet-5-5 (medium) via claude-code · single · vague | medium | **47.6** | 39.7–55.0 | 25 × 1 | full run, re-scored on the subset's 25 | `e3-d1-real-hard-claude-sonnet-5-5-claude-code-medium-single-vague-v3` |
+| 9 | gpt-6-luna (medium) via codex · single · vague | medium | **47.4** | 42.0–52.6 | 25 × 1 | full run, re-scored on the subset's 25 | `e3-d1-real-hard-gpt-6-luna-codex-medium-single-vague-v3` |
+| 10 | google/gemma-4-12b · single · vague | thinking on | **38.3** | 34.6–42.1 | 25 × 1 | full run, re-scored on the subset's 25 | `e3-d1-real-hard-gemma-4-12b-q8-lms-single-vague-v3` |
+| 11 | mistralai/Mistral-Small-4-119B-2603-NVFP4 · single · vague | high | **31.2** | 23.1–38.7 | 25 × 1 | full run, re-scored on the subset's 25 | `e3-d1-real-hard-mistral-small-4-single-vague-v3` |
+| 12 | qwen/qwen3.5-9b · single · vague | default | **26.9** | 22.2–32.2 | 25 × 1 | full run, re-scored on the subset's 25 | `e3-d1-real-hard-qwen3.5-9b-q4km-lms-single-vague-v3` |
 
 ## Published runs that are not ranked
 
