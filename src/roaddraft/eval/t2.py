@@ -107,6 +107,8 @@ FLAVOURS: Tuple[Flavour, ...] = (
     # skipped, as any cell's is
     Flavour("notes", "d1-train-notes", tasksets.notes_dials, tasksets._notes_entry),
     Flavour("bulk-jobs", "d1-train-bulk-jobs", tasksets.jobs_dials, tasksets._jobs_entry),
+    # more of the five seeded types only d1-train held (2026-12-06)
+    Flavour("thin", "d1-train-thin", tasksets.thin_dials, tasksets._thin_entry),
 )
 FLAVOUR = {f.name: f for f in FLAVOURS}
 assert {f.taskset for f in FLAVOURS} == set(tasksets.TRAIN_NAMES), "a training set has no T2 flavour"

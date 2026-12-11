@@ -35,7 +35,7 @@ from statistics import mean
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "src"))
 
-from roaddraft.eval.report import VARIANT_DIMS, _usd, row_level, variant_label  # noqa: E402
+from roaddraft.eval.report import VARIANT_DIMS, row_level, variant_label  # noqa: E402
 from roaddraft.runners.leaderboard import NAMES  # noqa: E402
 from roaddraft.tasks.types import REAL_GROUP_NAMES, REAL_GROUP_OF, REAL_GROUP_ORDER  # noqa: E402
 
@@ -281,7 +281,7 @@ def board_row(r, set_id, status, as_of, summary=None):
         "row": model_name(key, r["run_id"]) + (f" · {row_label(key)}" if row_label(key) else ""),
         "effective": f1(r["effective_mean"]), "ci": f"{r['ci_low']:.1f}–{r['ci_high']:.1f}",
         "rubric": f1(r["rubric_mean"]), "hard_fail": pct(r["hard_fail_rate"]), "clean": pct(r["clean_sheet_rate"]),
-        "invalid": pct(r["invalid_call_rate"]), "cost": _usd(r["cost_per_sheet"]), "tasks": k, "run": r["run_id"],
+        "invalid": pct(r["invalid_call_rate"]), "tasks": k, "run": r["run_id"],
         "why": "", "as_of": as_of,
     }
     for g in ("draft", "letter", "sheet", "notes", "job"):
@@ -356,7 +356,7 @@ def main(argv=None) -> int:
                 "label": " · ".join(r["label"].split(" · ")[1:]), "row": "",
                 "effort": r["effort"], "runner": "", "effective": f1(r["effective_mean"]),
                 "ci": f"± {r['half_width']:.1f}", "rubric": "–", "hard_fail": "–", "clean": "–", "invalid": "–",
-                "cost": "–", "tasks": f"{r['n_tasks']} × {r['k_max']}", "run": o["run_id"],
+                "tasks": f"{r['n_tasks']} × {r['k_max']}", "run": o["run_id"],
                 "why": "; ".join(o["reasons"]), "as_of": as_of,
                 "draft": "–", "letter": "–", "sheet": "–", "notes": "–", "job": "–", "passed": "",
             })

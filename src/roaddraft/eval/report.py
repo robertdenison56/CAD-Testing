@@ -25,7 +25,7 @@ A row is one (model, provider, effort, dialect, mode, level).  The rules:
   ``ci_plain``), with a fixed seed.  Rubric score,
   hard-fail rate and clean-sheet rate always sit beside it.
 - Rows rank on the effective mean; ties break on hard-fail rate, then
-  invalid-call rate, then cost per sheet.  Neighbouring rows are compared
+  invalid-call rate.  Neighbouring rows are compared
   paired by task, and an ordering is called separated only where that
   paired interval excludes zero.
 - Episodes ended by ``error`` (the harness or the provider's infrastructure
@@ -103,7 +103,7 @@ from roaddraft.eval.trajectory import read_episode, replay_journal
 from roaddraft.tasks.types import REAL_GROUP_NAMES, REAL_GROUP_OF, REAL_GROUPS
 from roaddraft.verify.report import FINDING_CODES
 
-REPORT_VERSION = "e4-v2"  # (2026-11-04) coverage on every board set, errors -> partial, cost subsets, task means
+REPORT_VERSION = "e4-v3"  # (2026-12-05) cost is off the board: no cost column or tiebreak, a subset run is a partial run
 # e4-v1 (2026-10-14): the leaderboard v0.1 report
 BOOTSTRAP, SEED = 4000, 0
 REPO = Path(__file__).resolve().parents[3]
@@ -584,7 +584,7 @@ def summarize_group(dims: dict, eps: Sequence[dict]) -> dict:
     out["by_task_type"] = split(scored, "task_type")
     out["by_sheets"] = split(scored, "sheets")
     out["by_group"] = by_group(scored)
-    # per task, for the board's cost-subset tables: a full run re-scored on a subset's tasks (2026-11-04)
+    # per task (2026-11-04), so one run can be compared with another task by task (``eval delta``)
     out["task_means"] = {t: _r(tm[t], 4) for t in tasks}
     out["task_types"] = {t: types[t] for t in tasks}
     return out
@@ -687,8 +687,7 @@ def rank_key(g: dict) -> Tuple:
     inf = float("inf")
     return (-(g["effective_mean"] if g["effective_mean"] is not None else -inf),
             g["hard_fail_rate"] if g["hard_fail_rate"] is not None else inf,
-            g["invalid_call_rate"] if g["invalid_call_rate"] is not None else inf,
-            g["cost_per_sheet"] if g["cost_per_sheet"] is not None else inf, g["label"])
+            g["invalid_call_rate"] if g["invalid_call_rate"] is not None else inf, g["label"])
 
 
 # ------------------------------------------------------------------- report
@@ -781,8 +780,7 @@ def _ids(ids: Sequence[str], limit: int = 6) -> str:
 def partial_reason(cov: dict, errors: int = 0, unfinished: int = 0) -> str:
     """Why a run is partial and not scored: tasks it did not run, episodes that ended in error, episodes
     with no end record (Robert, 2026-11-04: runs that end early or fail are partial and unscorable)."""
-    of = f"its cost subset's {cov['tasks_in_set']}" if cov.get("subset") else f"the set's {cov['tasks_in_set']}"
-    parts = [f"covers {cov['tasks_run']} of {of} tasks"]
+    parts = [f"covers {cov['tasks_run']} of the set's {cov.get('set_size') or cov['tasks_in_set']} tasks"]
     if cov.get("foreign"):
         parts.append(f"{len(cov['foreign'])} task(s) the set no longer has")
     if errors:
@@ -904,16 +902,12 @@ def publish_problems(summary: dict) -> List[str]:
     if summary["incomplete"]:
         out.append(f"{len(summary['incomplete'])} episodes have no end record; resume the run")
     if cov and cov.get("subset"):
-        from roaddraft.eval.subsets import route_allowed
         if not cov.get("subset_known"):
-            out.append(f"cost subset {cov['subset']!r} is not defined for {summary.get('taskset')} "
+            out.append(f"subset {cov['subset']!r} is not defined for {summary.get('taskset')} "
                        "(benchmarks/tasksets/cost-subsets.json)")
         elif cov.get("subset_stale"):
-            out.append(f"cost subset {cov['subset']!r} names {len(cov['subset_stale'])} task(s) the set no "
+            out.append(f"subset {cov['subset']!r} names {len(cov['subset_stale'])} task(s) the set no "
                        "longer has; the subset must be drawn again with the set")
-        if not route_allowed(summary.get("route")):
-            out.append(f"a cost-subset run ranks only from a Runpod route (Robert, 2026-11-04); this one ran "
-                       f"on {summary.get('route') or 'no recorded endpoint'}")
     return out
 
 
@@ -1298,12 +1292,13 @@ README_END = "<!-- d1-leaderboard:end -->"
 
 def _ranks(s: dict) -> bool:
     """Whether a published run's rows are ranked on a board (``board`` applies the same rule)."""
-    return not s.get("publish_problems") and s.get("taskset") in LEADERBOARD_SETS and not s.get("partial")
+    return (not s.get("publish_problems") and s.get("taskset") in LEADERBOARD_SETS and not s.get("partial")
+            and not s.get("cost_subset"))
 
 
 def repeated_keys(summaries: Sequence[dict]) -> List[dict]:
     """The rows two or more ranked runs share: the same set, the same row key (model, provider, effort, mode,
-    prompt level, thinking, system extra), the same cost subset or none, both with or both without the image
+    prompt level, thinking, system extra), both with or both without the image
     pilots.  The set's board lists both; ``overall`` keeps one row a key and would take one of them unsaid
     (2026-11-14: the base rerun on the training pin shares its key with the published ``-v3`` 9B rows).  The
     harness's own agents are reference rows and never clash."""
@@ -1311,12 +1306,11 @@ def repeated_keys(summaries: Sequence[dict]) -> List[dict]:
     for s in summaries:
         if not _ranks(s):
             continue
-        sub = (s.get("cost_subset") or {}).get("tag")
         text = bool((s.get("coverage") or {}).get("text_only"))
         for g in s.get("rows") or []:
             if g["key"].get("provider") == "harness":
                 continue
-            k = (s.get("taskset"), json.dumps(g["key"], sort_keys=True), sub, text)
+            k = (s.get("taskset"), json.dumps(g["key"], sort_keys=True), text)
             seen.setdefault(k, {"taskset": s.get("taskset"), "key": g["key"], "label": g["label"],
                                 "run_ids": []})["run_ids"].append(s["run_id"])
     return [c for c in seen.values() if len(set(c["run_ids"])) > 1]
@@ -1370,10 +1364,7 @@ def _retired_level_rows(b: dict) -> List[Tuple[str, str, dict]]:
         for lv, o in (one.get("other_prompts") or {}).items():
             if lv in LEVEL_BOARD_FILES:
                 continue
-            rows = list(o.get("ranked") or [])
-            for sub in (o.get("subsets") or {}).values():
-                rows += [r for r in sub["rows"] if str(r.get("scored_as", "")).startswith("subset run")]
-            out += [(name, lv, r) for r in rows]
+            out += [(name, lv, r) for r in o.get("ranked") or []]
     return out
 
 
@@ -1402,32 +1393,36 @@ def board(summaries: Sequence[dict]) -> dict:
     (``boards``): model rows from rankable runs on that set; harness agents
     (oracle, scripted, null) are kept as reference rows; every other published
     run is listed with its reasons.  A set's prompt levels rank apart: its
-    ``ranked``, ``headline`` and ``subsets`` are the vague-prompt rows (the
+    ``ranked`` and ``headline`` are the vague-prompt rows (the
     board's focus, ``BOARD_LEVELS[0]``) and ``other_prompts`` holds the same
     for each other level, ``explicit``; a set in ``ONE_PROMPT_SETS`` has one
     ranking and ``prompt`` None.  The top-level ``headline``, ``ranked`` and
     ``reference`` are d1-test's vague-prompt board."""
     levels = (None,) + BOARD_LEVELS
     per: Dict[str, Dict[str, Any]] = {
-        name: {"ranked": {lv: [] for lv in levels}, "reference": [],
-               "subset": {lv: {} for lv in levels}} for name in LEADERBOARD_SETS}
-    full: Dict[str, Dict[Optional[str], List[Tuple[dict, dict]]]] = {
-        name: {lv: [] for lv in levels} for name in LEADERBOARD_SETS}
+        name: {"ranked": {lv: [] for lv in levels}, "reference": []} for name in LEADERBOARD_SETS}
     others = []
     for s in summaries:
         taskset = s.get("taskset")
-        partial = bool(s.get("partial"))
-        sub = s.get("cost_subset")
+        # a run on a subset of its set is a partial run like any other (2026-12-05: the subset tables went
+        # with the cost column); its coverage is counted against the whole set
+        sub = bool(s.get("cost_subset")) or bool((s.get("coverage") or {}).get("subset"))
+        partial = bool(s.get("partial")) or bool(s.get("cost_subset"))
+        cov = s.get("coverage")
+        if sub and cov and cov.get("set_size"):
+            cov = {"tasks_run": cov["tasks_run"], "tasks_in_set": cov["set_size"],
+                   "foreign": cov.get("foreign") or []}
         rankable = not s.get("publish_problems") and taskset in LEADERBOARD_SETS and not partial
         if not rankable:
             reasons = list(s.get("publish_problems") or [])
             if taskset not in LEADERBOARD_SETS and not any("development" in r for r in reasons):
                 reasons.append(_not_a_board(taskset))
             if partial:
-                reasons.append(s.get("partial_reason") or partial_reason(s["coverage"]))
+                reasons.append(partial_reason(cov, s.get("errored_episodes") or 0, len(s.get("incomplete") or []))
+                               if sub and cov else s.get("partial_reason") or partial_reason(cov))
             others.append({"run_id": s["run_id"], "taskset": s.get("taskset"),
                            "episodes": s.get("episodes"), "reasons": reasons,
-                           "partial": s.get("coverage") if partial else None,
+                           "partial": cov if partial else None,
                            "rows": [{"label": g["label"], "effort": effort_cell(g),
                                      "effective_mean": g["effective_mean"],
                                      "half_width": g["half_width"], "n_tasks": g["n_tasks"],
@@ -1436,7 +1431,7 @@ def board(summaries: Sequence[dict]) -> dict:
         for g in s.get("rows") or []:
             row = {**{k: g[k] for k in ("label", "key", "effective_mean", "ci_low", "ci_high",
                                          "half_width", "rubric_mean", "hard_fail_rate",
-                                         "clean_sheet_rate", "invalid_call_rate", "cost_per_sheet",
+                                         "clean_sheet_rate", "invalid_call_rate",
                                          "n_tasks", "k_min", "k_max")},
                    "effort": effort_cell(g), "run_id": s["run_id"],
                    "spec_version": ", ".join(s["versions"]["spec_version"]),
@@ -1449,18 +1444,10 @@ def board(summaries: Sequence[dict]) -> dict:
             if text and kind == "ranked":   # marked, and kept on the board (Robert, 2026-11-10)
                 row["text_only"] = text
                 row["label"] += f" · text only ({text['tasks']} of {text['of']} pilots)"
-            if sub:   # a cost-subset run: ranked in its own table, tagged (Robert, 2026-11-04)
-                if kind == "ranked":
-                    row["scored_as"] = (f"subset run ({sub['tasks']} of {sub['set_size']})" if not text else
-                                        f"subset run, its {text['tasks']} text pilots (no image pilot run)")
-                    per[taskset]["subset"].setdefault(level, {}).setdefault(sub["tag"], []).append(row)
-                continue
             if kind == "reference":   # the harness's own agents: one list, whatever the level
                 per[taskset]["reference"].append(row)
                 continue
             per[taskset]["ranked"].setdefault(level, []).append(row)
-            if g.get("task_means") and not text:   # a text-only run lacks the subset's image pilots
-                full[taskset].setdefault(level, []).append((row, g))
 
     def one_ranking(name: str, level: Optional[str]) -> dict:
         ranked = sorted(per[name]["ranked"].get(level, []), key=rank_key)
@@ -1473,9 +1460,7 @@ def board(summaries: Sequence[dict]) -> dict:
             headline = (f"best model {b['effective_mean']:.1f}/100 on {name}{prompt} "
                         f"({b['label']}, 95% CI {b['ci_low']:.1f}–{b['ci_high']:.1f}, "
                         f"hard-fail {_p(b['hard_fail_rate'])})")
-        return {"headline": headline, "ranked": ranked,
-                "subsets": {tag: subset_table(name, tag, rows, full[name].get(level, []), level)
-                            for tag, rows in sorted(per[name]["subset"].get(level, {}).items())}}
+        return {"headline": headline, "ranked": ranked}
 
     boards = {}
     for name in LEADERBOARD_SETS:
@@ -1520,7 +1505,7 @@ def overall(boards: Dict[str, dict], level: Optional[str]) -> dict:
     """One score per model across every leaderboard set at ``level`` (Robert, 2026-11-13): the mean of its
     full-set effective scores weighted by ``OVERALL_WEIGHTS``, ± the sets' 95% half-widths combined
     with the same weights (root-sum-square, the sets being independent draws).  A model ranks only with a
-    full-set row on every set; cost-subset rows are other tasks and do not count.  A model short of a set is
+    full-set row on every set.  A model short of a set is
     listed in ``partial`` with the sets it has and no overall score."""
     rows: Dict[str, dict] = {}
     for name in LEADERBOARD_SETS:
@@ -1588,70 +1573,10 @@ def _overall_md(ov: dict, level: Optional[str], readme: bool) -> List[str]:
           "each set's weight beside its name (Robert, 2026-11-13: the real plan sheets and the hard pilots "
           "count double the seeded sheets); ± is the sets' 95% half-widths combined with the same weights "
           "(root-sum-square). A model ranks "
-          "here only with a full-set run on every set; cost-subset runs are other tasks and do not count, so "
+          "here only with a full-set run on every set; "
           "a model short of a set is listed unranked with the sets it has. † a text-only `hard-pilots` row, "
           "scored on its text pilots alone."]
     return L
-
-
-def rescore_on(g: dict, ids: Sequence[str]) -> Optional[dict]:
-    """A full run's row scored on ``ids`` alone, from its per-task means: the effective mean and its interval
-    (the board's bootstrap, within task type); None when the row lacks any of the tasks."""
-    tm, types = g.get("task_means") or {}, g.get("task_types") or {}
-    if not ids or any(i not in tm for i in ids):
-        return None
-    vals = [float(tm[i]) for i in ids]
-    lo, hi = bootstrap(vals, [types.get(i, "") for i in ids])
-    return {"effective_mean": _r(mean(vals)), "ci_low": _r(lo), "ci_high": _r(hi),
-            "half_width": _r((hi - lo) / 2), "n_tasks": len(ids)}
-
-
-def subset_table(taskset: str, tag: str, rows: Sequence[dict], full_rows: Sequence[Tuple[dict, dict]],
-                 level: Optional[str] = None) -> dict:
-    """One cost subset's ranking on a set: its subset runs beside every ranked full run re-scored on the same
-    tasks, so the rows compare (a subset's mean weights its task types alike, the full set's by its mix).
-    ``level`` is the table's prompt level: a probe set's subset is drawn on its explicit ids, and a vague
-    full run's per-task means are keyed by the vague ids (2026-11-10: the hard-pilots vague table had
-    dropped every full run)."""
-    from roaddraft.eval.subsets import PER_TYPE, load_subsets, subset_ids
-    try:
-        ids = subset_ids(taskset, tag)
-    except ValueError:
-        ids = []
-    ids = _subset_ids_at(taskset, ids, [level] if level else [])
-    out = [dict(r) for r in rows]
-    for row, g in full_rows:
-        again = rescore_on(g, ids)
-        if again:
-            out.append({**row, **again, "rubric_mean": None, "hard_fail_rate": None, "clean_sheet_rate": None,
-                        "invalid_call_rate": None, "cost_per_sheet": None, "by_group": {},
-                        "scored_as": f"full run, re-scored on the subset's {len(ids)}"})
-    out.sort(key=lambda r: (-(r["effective_mean"] or 0), -(r["ci_low"] or 0), r["label"]))
-    for i, r in enumerate(out):
-        r["rank"] = i + 1
-    one = (load_subsets().get("subsets") or {}).get(taskset) or {}
-    return {"tag": tag, "tasks": len(ids), "set_size": one.get("tasks_in_set"),
-            "per_type": load_subsets().get("per_type", PER_TYPE), "rows": out}
-
-
-def _subset_table_md(sub: dict) -> List[str]:
-    L = ["| # | Model · mode · prompt | Effort | Effective | 95% CI | Tasks × k | Scored as | Run |",
-         "|---:|---|---|---:|---|---|---|---|"]
-    for r in sub["rows"]:
-        k = f"{r['k_min']}" if r["k_min"] == r["k_max"] else f"{r['k_min']}–{r['k_max']}"
-        L.append(f"| {r['rank']} | {r['label']} | {effort_cell(r)} | **{_f(r['effective_mean'])}** | {_ci(r)} "
-                 f"| {r['n_tasks']} × {k} | {r['scored_as']} | `{r['run_id']}` |")
-    return L
-
-
-def _subset_intro(name: str, sub: dict, level: Optional[str] = None) -> str:
-    prompt = f", {level} prompt" if level else ""
-    return (f"**Cost subset `{sub['tag']}` on `{name}`{prompt}: partial runs, to save cost.** {sub['tasks']} of the set's "
-            f"{sub['set_size']} tasks, {sub['per_type']} of each task type (every task of a smaller type), the "
-            "fixed draw in `benchmarks/tasksets/cost-subsets.json`; only Runpod runs rank here, and only when "
-            "they hold every task of the subset with none in error or unfinished. Each full run of the set is "
-            f"re-scored on the same {sub['tasks']} tasks so the rows compare; a subset score is not comparable "
-            "with a full-set score above.")
 
 
 def _board_table(rows: Sequence[dict], numbered: bool = True, groups: Sequence[str] = ()) -> List[str]:
@@ -1660,8 +1585,8 @@ def _board_table(rows: Sequence[dict], numbered: bool = True, groups: Sequence[s
     ± its 95% half-width over the row's tasks in it (n)."""
     gh = "".join(f" {k.capitalize()} |" for k in groups)
     L = ["| # | Model · mode · prompt | Effort | Effective | 95% CI |" + gh
-         + " Rubric | Hard-fail | Clean | Invalid calls | Cost / sheet | Tasks × k | Run |",
-         "|---:|---|---|---:|---|" + "---:|" * len(groups) + "---:|---:|---:|---:|---:|---|---|"]
+         + " Rubric | Hard-fail | Clean | Invalid calls | Tasks × k | Run |",
+         "|---:|---|---|---:|---|" + "---:|" * len(groups) + "---:|---:|---:|---:|---|---|"]
     for i, r in enumerate(rows):
         k = f"{r['k_min']}" if r["k_min"] == r["k_max"] else f"{r['k_min']}–{r['k_max']}"
         gc = "".join(f" {_group_cell((r.get('by_group') or {}).get(g))} |" for g in groups)
@@ -1669,7 +1594,7 @@ def _board_table(rows: Sequence[dict], numbered: bool = True, groups: Sequence[s
                  f"| **{_f(r['effective_mean'])}** "
                  f"| {_ci(r)} |" + gc + f" {_f(r['rubric_mean'])} | {_p(r['hard_fail_rate'])} | "
                  f"{_p(r['clean_sheet_rate'])} | {_p(r['invalid_call_rate'])} | "
-                 f"{_usd(r['cost_per_sheet'])} | {r['n_tasks']} × {k} | `{r['run_id']}` |")
+                 f"{r['n_tasks']} × {k} | `{r['run_id']}` |")
     return L
 
 
@@ -1729,7 +1654,7 @@ def eval_board_note(probe_board: str) -> str:
 
 def level_board(b: dict, level: Optional[str] = None) -> dict:
     """``b`` as one prompt level's board: each set's ranking at ``level`` (the focus, vague, when None)
-    with its subsets; the reference agents, which run at no level of their own, stay on the focus board."""
+    the reference agents, which run at no level of their own, stay on the focus board."""
     focus = BOARD_LEVELS[0]
     level = level or focus
     boards = {}
@@ -1738,12 +1663,12 @@ def level_board(b: dict, level: Optional[str] = None) -> dict:
         if one.get("prompt") in (level, None) and level == focus:
             view = {**one, "other_prompts": {}}
         else:
-            o = others.get(level) or {"headline": None, "ranked": [], "subsets": {}}
+            o = others.get(level) or {"headline": None, "ranked": []}
             view = {"title": one["title"], "prompt": level, "headline": o.get("headline"),
-                    "ranked": o.get("ranked") or [], "subsets": o.get("subsets") or {},
+                    "ranked": o.get("ranked") or [],
                     "reference": [], "groups": o.get("groups") or group_columns(o.get("ranked") or []),
                     "other_prompts": {}}
-        view["levels_with_rows"] = sorted(lv for lv, o in others.items() if o.get("ranked") or o.get("subsets"))
+        view["levels_with_rows"] = sorted(lv for lv, o in others.items() if o.get("ranked"))
         boards[name] = view
     return {**b, "boards": boards, "level": level}
 
@@ -1811,12 +1736,8 @@ def render_board(b: dict, readme: bool = False, level: Optional[str] = None) -> 
             L += ["", "Reference agents on the same tasks (the harness's own checks, not ranked):",
                   ""]
             L += _board_table(one["reference"], numbered=False, groups=groups)
-        for sub in (one.get("subsets") or {}).values():
-            L += ["", _subset_intro(name, sub, level), ""] + _subset_table_md(sub)
         if main_board:
-            noted = list(one.get("ranked") or []) + [r for sub in (one.get("subsets") or {}).values()
-                                                     for r in sub["rows"]]
-            L += _notes_md(name, noted, b.get("notes"))
+            L += _notes_md(name, list(one.get("ranked") or []), b.get("notes"))
     retired_rows = _retired_level_rows(b) if main_board else []
     if not readme and main_board and (b["others"] or retired_rows):
         L += ["", "## Published runs that are not ranked", ""]
@@ -1872,17 +1793,14 @@ def render_board(b: dict, readme: bool = False, level: Optional[str] = None) -> 
               "stations and data given) and leaves its drafting standards to the drafter, graded by the "
               "lenient rules where the brief no longer states them.",
               "", "A run that misses a task of its set, or has an episode that ended in error or never "
-              "finished, is partial and not scored: it is listed on the main board without a score. The one "
-              "exception is a cost-subset run (`benchmarks/tasksets/cost-subsets.json`: five tasks of each "
-              "task type, Runpod runs only, to save cost), ranked in a table of its own under its set beside "
-              "the full runs re-scored on the same tasks; it too is partial and not scored if it misses a "
-              "task of the subset or has an episode in error or unfinished. A `hard-pilots` run that holds "
-              "every text pilot of its set or subset and none of the pilots that come with a page (a model "
+              "finished, is partial and not scored: it is listed on the main board without a score. A run "
+              "made on a fixed subset of its set is partial in the same way. A `hard-pilots` run that holds "
+              "every text pilot of its set and none of the pilots that come with a page (a model "
               "that takes no images) is not partial: it stays in its table, marked **text only**, scored on "
               "its text pilots alone, which is not the same tasks as the rows beside it.",
               "", "Effective score: 0 on a hard fail, else the rubric score; per task over its "
               "samples, then over tasks; 95% CI a bootstrap over tasks within task type. Rows rank "
-              "on the effective mean, then hard-fail rate, invalid-call rate and cost. Effort is the "
+              "on the effective mean, then hard-fail rate and invalid-call rate. Effort is the "
               "level the run set with `--effort`, else what the request body set, else the model's "
               "default marked (default), as read from its chat template or catalog (`roaddraft.effort`); "
               "plain default is one not looked up. A model run at two efforts is two rows.",
@@ -1920,13 +1838,10 @@ def render_board_svg(b: dict) -> str:
     for name, one in boards.items():
         level = one.get("prompt")
         rankings = [(level, one)] + [(lv, o) for lv, o in (one.get("other_prompts") or {}).items()
-                                     if o["ranked"] or o.get("subsets")]
+                                     if o["ranked"]]
         for lv, r in rankings:
             prompt = f", {lv} prompt" if lv else ""
             panels.append((f"{name}{prompt}: {one['title']}", r.get("ranked") or []))
-            for sub in (r.get("subsets") or {}).values():
-                panels.append((f"{name}{prompt}: cost subset {sub['tag']}, partial to save cost "
-                               f"({sub['tasks']} of {sub['set_size']} tasks)", sub["rows"]))
     for title, rows in panels:
         body.append(f'<text class="ink" x="{left}" y="{y}" font-size="13" font-weight="600">'
                     f'{_esc(title)}</text>')

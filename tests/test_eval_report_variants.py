@@ -210,7 +210,8 @@ def test_a_run_is_not_published_over_another_runs_row_and_is_over_its_own(tmp_pa
     with pytest.raises(ValueError, match="already ranks under the same row.*nine-v3 and nine-pin1.*retire"):
         R.publish(new, rep2, runs_root=runs)
     assert not (runs / "nine-pin1").exists()
-    # another row is another row: thinking off, another prompt level, another set, a cost subset, the text pilots
+    # another row is another row: thinking off, another prompt level, another set, the text pilots;
+    # a subset run takes no row at all
     for i, (k, extra) in enumerate([({**key, "thinking": "off"}, {}), ({**key, "level": "explicit"}, {}),
                                     (key, {"taskset": "d1-real"}), (key, {"cost_subset": {"tag": "cost5"}}),
                                     (key, {"coverage": {"text_only": {"tasks": 89, "of": 112}}})]):

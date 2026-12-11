@@ -1103,10 +1103,24 @@ def _lay_out(request: str, alignment: str, summary: dict, kinds: Sequence[str],
         if not off or not paper:
             raise NotCovered("the model's lettering does not show the scale it was made for")
         made = round(_r(off) / _r(paper), 3)
-        tries = [made]
-        why = (f"The task gives no scale, but the model is lettered already: its station numbers "
-               f"sit {_n(off)} ft off the line, which the office plots at {_n(paper)} in, so the "
-               f"lettering was made for {_n(off)} / {_n(paper)} = {_n(made)} ft to the inch. ")
+        if any(abs(made - f) < 1e-6 for f in allowed):
+            tries = [made]
+            why = (f"The task gives no scale, but the model is lettered already: its station "
+                   f"numbers sit {_n(off)} ft off the line, which the office plots at {_n(paper)} "
+                   f"in, so the lettering was made for {_n(off)} / {_n(paper)} = {_n(made)} ft to "
+                   "the inch. ")
+        else:
+            # lettering that was not set out by the office's rule (a sheet drawn elsewhere and
+            # brought in): the distance it stands off the line gives no scale the office plots
+            # at, so the scale is tried from the office's own, as when nothing is lettered
+            tries = allowed
+            plots = " or ".join(sheet_spec["scale_text_format"].format(fpi=f) for f in allowed)
+            why = (f"The task gives no scale. The model is lettered already, its station numbers "
+                   f"{_n(off)} ft off the line, which the office plots at {_n(paper)} in: that "
+                   f"would be {_n(off)} / {_n(paper)} = {_n(made)} ft to the inch, and the office "
+                   f"plots no plan at that scale, so this lettering was not set out by the "
+                   f"office's rule and does not give the scale. The office plots plans at "
+                   f"{plots}; try the larger, {_n(allowed[0])} ft to the inch, first. ")
     else:
         tries = allowed
         plots = " or ".join(sheet_spec["scale_text_format"].format(fpi=f) for f in allowed)
@@ -5075,8 +5089,23 @@ def _solve(text: str, phases: Sequence[str], salt: str = "") -> Generator[Turn, 
             view = state[name]["viewports"][0]
             if not (ua[0] <= box[0] and ua[1] <= box[1] and box[2] <= ua[2] and box[3] <= ua[3]):
                 raise NotCovered(f"the table does not fit the usable area of {name}")
-            if any(_apart(box, other, MARGIN_IN) is None for other in taken[name]):
+            hit = next((other for other in taken[name]
+                        if _apart(box, other, MARGIN_IN) is None), None)
+            if hit is not None and several:
                 raise NotCovered(f"the table on {name} is not clear of what was on the paper")
+            if hit is not None:
+                # a crowded sheet: the corner holds lettering of the sheet's own.  The table is
+                # moved on, corner by corner, each place searched on the paper and in the view
+                moved_on = yield from _table_room(
+                    name, view, alignment, layer("tables"), "", region=ua,
+                    start=(tid, box,
+                           f"{tid} takes up x {_n(box[0])} to {_n(box[2])} and y {_n(box[1])} to "
+                           f"{_n(box[3])} on {name}. What was already on the paper there takes up "
+                           f"x {_n(hit[0])} to {_n(hit[2])} and y {_n(hit[1])} to {_n(hit[3])}, "
+                           f"less than a quarter inch from the table, so the top-left corner of "
+                           f"{name} is taken."))
+                checked[name] = moved_on["carry"]
+                continue
             where = (f"{tid} takes up x {_n(box[0])} to {_n(box[2])} and y {_n(box[1])} to "
                      f"{_n(box[3])} on {name}.")
             way = _apart(box, plan[name], MARGIN_IN) if not twist else None

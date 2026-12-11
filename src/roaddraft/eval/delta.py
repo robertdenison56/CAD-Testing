@@ -72,7 +72,8 @@ FULL = 100.0
 LEVEL = 0.95
 #: a validation set and the held-out set it stands in for: a checkpoint is chosen on the first and reported
 #: on the second, so a delta on the first is also read under the second's mix of task types
-MIX_OF = {"d1-dev": "d1-test", "d1-real-dev": "d1-real", "d1-dev-b": "d1-test", "d1-real-dev-b": "d1-real"}
+MIX_OF = {"d1-dev": "d1-test", "d1-real-dev": "d1-real", "d1-dev-b": "d1-test", "d1-real-dev-b": "d1-real",
+          "d1-real-held": "d1-real"}
 #: ``delta``'s ``mix`` when none is named: the set ``MIX_OF`` gives the runs' own, or none
 AUTO = "auto"
 #: an episode past this many steps is counted as long (the base 9B's dev episodes take a median of 12)

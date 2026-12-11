@@ -463,7 +463,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     p.add_argument("--limit", type=int, help="the first N tasks of the set")
     p.add_argument("--task", action="append", help="task id(s) to run")
     p.add_argument("--subset", help="a cost subset of the set (eval/subsets.py, e.g. cost5): its tasks only, "
-                                    "recorded in run.json; the board ranks it, tagged partial, from a Runpod route")
+                                    "recorded in run.json; the board lists it as a partial run, without a score")
     p.add_argument("--out", default="results", help="results root (gitignored)")
     p.add_argument("--run-id")
     p.add_argument("--concurrency", type=int, default=4)

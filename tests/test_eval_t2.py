@@ -82,12 +82,14 @@ def test_every_training_set_is_a_flavour_and_every_cell_is_dialed_by_its_own_set
     assert [f.taskset for f in t2.FLAVOURS] == list(tasksets.TRAIN_NAMES)
     base = t2.base_counts()
     # (45 since 2026-11-25: the three bulked types of d1-train-bulk; 54 since 2026-12-02:
-    # d1-train-notes' one type and d1-train-bulk-jobs' eight)
-    assert len(base) == 54 and sum(base.values()) == sum(
+    # d1-train-notes' one type and d1-train-bulk-jobs' eight; 59 since 2026-12-06: the five
+    # types of d1-train-thin)
+    assert len(base) == 59 and sum(base.values()) == sum(
         len(tasksets.load(n)["tasks"]) for n in tasksets.TRAIN_NAMES)
     assert {t for f, t in base if f == "bulk"} == set(tasksets.bulk_dials(i)["task_type"]
                                                       for i in range(3))
     assert {t for f, t in base if f == "notes"} == {"base-notes"}
+    assert {t for f, t in base if f == "thin"} == set(tasksets.THIN_TYPES)
     assert {t for f, t in base if f == "bulk-jobs"} == set(tasksets.BULK_JOB_TYPES)
     assert {t for f, t in base if f == "plain"} == set(tasksets.SEEDED_TYPES)
     assert {t for f, t in base if f == "twist"} == set(tasksets.TWIST_TYPES)

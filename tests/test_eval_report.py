@@ -452,7 +452,7 @@ def test_cost_is_priced_turn_by_turn_at_report_time():
     assert R._cost({"model": model}, {"usage_total": {}}, []) == (None, None)
 
 
-# ------------------------------------------------ cost subsets and partial runs (2026-11-04)
+# ------------------------------------------------ subsets and partial runs (2026-11-04)
 
 def test_every_board_set_is_held_to_coverage_and_errors_or_unfinished_make_a_run_partial():
     from roaddraft.eval.taskset import load
@@ -487,7 +487,7 @@ def test_cost_subsets_are_five_a_type_fixed_and_cover_every_type():
     assert not S.route_allowed("http://localhost:1234/v1") and not S.route_allowed(None)
 
 
-def test_a_cost_subset_run_ranks_tagged_only_complete_and_from_runpod():
+def test_a_subset_run_is_held_to_its_subset():
     from roaddraft.eval.subsets import subset_ids
     ids = subset_ids("d1-real", "cost5")
     cov = R.coverage("d1-real", ids, "cost5")
@@ -498,67 +498,56 @@ def test_a_cost_subset_run_ranks_tagged_only_complete_and_from_runpod():
     assert R.run_partial(R.coverage("d1-real", ids, "no-such"), 0, 0)
     base = {"versions": {"spec_version": ["v1"], "verifier_version": ["v8"], "spec_hash": ["h"]},
             "stale": [], "incomplete": [], "taskset": "d1-real", "coverage": cov}
+    # a subset run no longer ranks (2026-12-05), so where it ran is not held against it
     assert R.publish_problems({**base, "route": "https://api.runpod.ai/v2/x/openai/v1"}) == []
-    assert any("Runpod route" in p for p in R.publish_problems({**base, "route": "http://localhost:1234/v1"}))
+    assert R.publish_problems({**base, "route": "http://localhost:1234/v1"}) == []
 
 
-def test_the_board_ranks_subset_runs_in_their_own_table_beside_full_runs_rescored():
-    from roaddraft.eval.subsets import subset_ids
-    from roaddraft.eval.taskset import load
-    rows = load("d1-real")["tasks"]
-    ids = subset_ids("d1-real", "cost5")
-    full_row = _fake_row("claude-a", "anthropic", 90.0)
-    full_row["task_means"] = {r["task_id"]: (100.0 if r["task_id"] in set(ids) else 0.0) for r in rows}
-    full_row["task_types"] = {r["task_id"]: r["task_type"] for r in rows}
-    full = _fake_summary("full-real", [full_row], taskset="d1-real")
-    sub_row = _fake_row("qwen-x", "openai", 70.0)
-    sub = _fake_summary("sub-real", [sub_row], taskset="d1-real")
+def test_the_board_shows_no_cost_and_lists_a_subset_run_as_a_partial_run():
+    # 2026-12-05 (Robert: cost is not necessary for the evaluation): no cost column, no cost tiebreak, no
+    # subset tables.  A run on a subset of its set is a partial run like any other: listed without a score,
+    # counted against the whole set.
+    full = _fake_summary("full-real", [_fake_row("claude-a", "anthropic", 90.0)], taskset="d1-real")
+    sub = _fake_summary("sub-real", [_fake_row("qwen-x", "openai", 70.0)], taskset="d1-real")
     sub["cost_subset"] = {"tag": "cost5", "tasks": 60, "set_size": 100}
+    sub["coverage"] = {"tasks_run": 60, "tasks_in_set": 60, "set_size": 100, "subset": "cost5",
+                       "missing": [], "foreign": []}
     broken = _fake_summary("sub-broken", [_fake_row("qwen-y", "openai", 99.0)], taskset="d1-real")
-    broken["partial"], broken["coverage"] = True, {"tasks_run": 59, "tasks_in_set": 60, "subset": "cost5",
-                                                   "missing": ["x"], "foreign": []}
-    # a full run at the other prompt level is not re-scored into the vague subset's table
-    other_row = _fake_row("claude-z", "anthropic", 95.0, level="explicit")
-    other_row["task_means"], other_row["task_types"] = dict(full_row["task_means"]), full_row["task_types"]
-    other = _fake_summary("full-real-explicit", [other_row], taskset="d1-real")
+    broken["partial"], broken["coverage"] = True, {"tasks_run": 59, "tasks_in_set": 60, "set_size": 100,
+                                                   "subset": "cost5", "missing": ["x"], "foreign": []}
+    broken["partial_reason"] = "partial, not scored: covers 59 of its cost subset's 60 tasks"   # as stored
+    other = _fake_summary("full-real-explicit", [_fake_row("claude-z", "anthropic", 95.0, level="explicit")],
+                          taskset="d1-real")
     b = R.board([full, sub, broken, other])
     one = b["boards"]["d1-real"]
-    assert [r["run_id"] for r in one["ranked"]] == ["full-real"]           # the full table: full runs only
+    assert [r["run_id"] for r in one["ranked"]] == ["full-real"]
     assert [r["run_id"] for r in one["other_prompts"]["explicit"]["ranked"]] == ["full-real-explicit"]
-    assert one["other_prompts"]["explicit"]["subsets"] == {}
-    t = one["subsets"]["cost5"]
-    assert [(r["run_id"], r["effective_mean"], r["rank"]) for r in t["rows"]] == [
-        ("full-real", 100.0, 1), ("sub-real", 70.0, 2)]                     # re-scored on the subset's 60
-    assert t["rows"][0]["scored_as"] == "full run, re-scored on the subset's 60"
-    assert t["rows"][1]["scored_as"] == "subset run (60 of 100)"
-    assert [o["run_id"] for o in b["others"]] == ["sub-broken"]
+    assert "subsets" not in one and "cost_per_sheet" not in one["ranked"][0]
+    assert [o["run_id"] for o in b["others"]] == ["sub-real", "sub-broken"]
+    assert [o["reasons"][-1].split(";")[0] for o in b["others"]] == [
+        "partial, not scored: covers 60 of the set's 100 tasks",
+        "partial, not scored: covers 59 of the set's 100 tasks"]
+    assert not R._ranks(sub) and R.repeated_keys([sub, sub]) == []
     md = R.render_board(b)
-    assert ("**Cost subset `cost5` on `d1-real`, vague prompt: partial runs, to save cost.** 60 of the set's "
-            "100 tasks") in md
-    assert "| 2 | qwen-x · single · vague | default | **70.0** |" in md
-    assert "**partial, not scored: 59 of 60 tasks**" in md
-    assert "cost subset cost5, partial to save cost (60 of 100 tasks)" in R.render_board_svg(b)
+    assert "**partial, not scored: 60 of 100 tasks**" in md and "**partial, not scored: 59 of 100 tasks**" in md
+    assert "qwen-x · single · vague, effort default (100 tasks × 3)" in md      # listed, and no score beside it
+    for text in (md, R.render_board(b, readme=True), R.render_board_svg(b), json.dumps(b)):
+        assert "cost" not in text.lower()
+    # the last tiebreak is the label, not what a row cost
+    a, c = _fake_row("b-model", "openai", 50.0), _fake_row("a-model", "openai", 50.0)
+    a["cost_per_sheet"], c["cost_per_sheet"] = 0.01, 9.0
+    assert sorted([a, c], key=R.rank_key)[0]["label"].startswith("a-model")
 
 
-def test_a_vague_subset_table_rescores_full_runs_under_their_vague_ids():
-    # a probe set's cost subset is drawn on its explicit ids, while a vague run's per-task means are
-    # keyed by the vague ids; the vague table must re-score the full runs on the same tasks under those
-    # (2026-11-10: the hard-pilots vague table showed the Runpod subset run alone, every full run dropped)
+def test_a_probe_subset_is_named_by_the_ids_of_the_runs_prompt_level():
+    # a probe set's subset is drawn on its explicit ids, while a vague run's tasks carry the vague ids
     from roaddraft.eval.subsets import subset_ids
     from roaddraft.eval.taskset import load
     rows = load("hard-pilots")["tasks"]
     picked = set(subset_ids("hard-pilots", "cost5"))
     assert len(picked) == 66 and all(r.get("vague_task_id") for r in rows)
-    full_row = _fake_row("claude-a", "anthropic", 40.0)
-    full_row["task_means"] = {r["vague_task_id"]: (100.0 if r["task_id"] in picked else 0.0) for r in rows}
-    full_row["task_types"] = {r["vague_task_id"]: r["task_type"] for r in rows}
-    full = _fake_summary("full-pilots", [full_row], taskset="hard-pilots")
-    sub = _fake_summary("sub-pilots", [_fake_row("qwen-x", "openai", 9.0)], taskset="hard-pilots")
-    sub["cost_subset"] = {"tag": "cost5", "tasks": 66, "set_size": 112}
-    t = R.board([full, sub])["boards"]["hard-pilots"]["subsets"]["cost5"]
-    assert [(r["run_id"], r["effective_mean"], r["rank"]) for r in t["rows"]] == [
-        ("full-pilots", 100.0, 1), ("sub-pilots", 9.0, 2)]                   # re-scored on the subset's 66
-    assert t["tasks"] == 66 and t["rows"][0]["scored_as"] == "full run, re-scored on the subset's 66"
+    assert set(R._subset_ids_at("hard-pilots", sorted(picked), ["vague"])) == {
+        r["vague_task_id"] for r in rows if r["task_id"] in picked}
     # the explicit level keeps the explicit ids
     assert R._subset_ids_at("hard-pilots", sorted(picked), ["explicit"]) == sorted(picked)
     assert R._subset_at("d1-real", ["a", "b"], ["vague"]) == {"a", "b"}      # not a probe set: as drawn

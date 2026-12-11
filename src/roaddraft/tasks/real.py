@@ -222,6 +222,12 @@ def _locate(agency: str, row: dict) -> Optional[Path]:
 #: two projects.  They are not catalogue sheets: ``real_sheets``, ``candidates`` and
 #: ``catalog`` leave them out, so the held-out catalogue is what it was.
 TRAIN_SHEET_IDS = frozenset(f"PPM-{n}" for n in (*range(128, 141), 142, *range(144, 151)))
+#: the training sheets no training run may show (FIX_PLAN.md, Stage 1 item 4): one whole stretch
+#: of each project, so that no sheet trained on shows the road they show.  Route 70 SC-1
+#: (PPM-128, the only sheet of stations 199+50 to 209+50) and the three stages of Route 121's
+#: 93+40 to 108+50 (TH-1, TH-3, TH-5).  Their tasks are ``d1-real-held``'s (``eval.taskset``);
+#: ``scripts/training_lora.py`` refuses a conversation on one of them
+HELD_SHEET_IDS = frozenset(("PPM-128", "PPM-145", "PPM-147", "PPM-149"))
 
 
 def real_sheets() -> Tuple[RealSheet, ...]:

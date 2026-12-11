@@ -1,11 +1,14 @@
-"""Figures 1 and 2 of the paper (docs/paper), every model with a full run on all five sets.
+"""Figures 1 to 3 of the paper (docs/paper), every model with a full run on all five sets.
 
 Figure 1: effective score by model and set, from benchmarks/runs/leaderboard.json.
-Figure 2: lost points by cause, from benchmarks/runs/FAILURE_CAUSES.md and
+Figure 2: score against a shorter time limit, from benchmarks/runs/time_limits.json
+(written by scripts/paper_time_limits.py).
+Figure 3: lost points by cause, from benchmarks/runs/FAILURE_CAUSES.md and
 FAILURE_CAUSES_HOSTED.md (`python -m roaddraft.eval causes --no-write --table ...` on the
 hosted models' full runs of d1-real and the two hard D1 sets).
 
-    python scripts/paper_figures.py OUT_DIR      # writes fig1_scores.png, fig2_causes.png
+    python scripts/paper_figures.py OUT_DIR
+    # writes fig1_scores.png, fig2_time_limits.png, fig3_causes.png
 """
 import json, re, sys
 from pathlib import Path
@@ -58,6 +61,31 @@ def fig1(out):
     fig.legend(loc="upper center", ncol=4, frameon=False, fontsize=7, handlelength=1, handleheight=1, columnspacing=1.2)
     fig.tight_layout(rect=(0, 0, 1, 0.87)); fig.savefig(out / "fig1_scores.png"); plt.close(fig)
 
+def fig_limits(out):
+    data = json.load(open(RUNS / "time_limits.json")); limits = [str(t) for t in data["limits_min"]]
+    rows = {model_of(m["sets"]["d1-test"]["run_id"]): m for m in data["models"]}
+    assert set(rows) == {k for k, _, _ in MODELS}, sorted(rows)
+    col = colors(); xs = list(range(len(limits) + 1))
+    fig, axes = plt.subplots(2, 3, figsize=(6.5, 4.9), dpi=300); axes = axes.ravel()
+    for i, (s, d) in enumerate(SETS):
+        ax = axes[i]
+        for key, label, _ in reversed(MODELS):
+            c = rows[key]["sets"][s]; ys = [c["at"][t] for t in limits] + [c["as_run"]]
+            ax.plot(xs, ys, color=col[key], lw=1.3, marker="o", ms=2.2, zorder=3, label=label,
+                    solid_capstyle="round")
+        ax.set_title(f"{s}  ({d})", fontsize=8, loc="left", color="#1f2a37")
+        ax.set_ylim(0, 100); ax.set_yticks([0, 25, 50, 75, 100]); ax.set_xlim(-0.3, xs[-1] + 0.3)
+        ax.set_xticks(xs); ax.set_xticklabels(limits + ["as\nrun"], fontsize=7, linespacing=0.9)
+        ax.tick_params(axis="y", labelsize=7, labelleft=(i % 3 == 0))
+        ax.yaxis.grid(True, color="#e2e2dc", lw=0.6, zorder=0); style(ax)
+        if i % 3 == 0: ax.set_ylabel("Effective score", fontsize=8, color="#333333")
+        if i >= 2: ax.set_xlabel("Time limit (minutes)", fontsize=8, color="#333333")
+    axes[5].axis("off")
+    h = [plt.Line2D([0], [0], color=col[k], lw=1.6, marker="o", ms=2.6) for k, _, _ in MODELS]
+    axes[5].legend(h, [n for _, n, _ in MODELS], loc="center left", frameon=False, fontsize=7,
+                   handlelength=1.6, labelspacing=0.55)
+    fig.tight_layout(); fig.savefig(out / "fig2_time_limits.png"); plt.close(fig)
+
 def causes():
     data = {}
     for name in ("FAILURE_CAUSES.md", "FAILURE_CAUSES_HOSTED.md"):
@@ -95,9 +123,9 @@ def fig2(out):
     h = [plt.Rectangle((0, 0), 1, 1, color=c) for _, _, c in parts]
     axes[5].legend(h, [n for _, n, _ in parts], title="Cause", loc="center left", frameon=False,
                    fontsize=8, title_fontsize=8, handlelength=1, handleheight=1, labelspacing=1, alignment="left")
-    fig.tight_layout(); fig.savefig(out / "fig2_causes.png"); plt.close(fig)
+    fig.tight_layout(); fig.savefig(out / "fig3_causes.png"); plt.close(fig)
 
 if __name__ == "__main__":
     out = Path(sys.argv[1]); out.mkdir(parents=True, exist_ok=True)
     plt.rcParams["font.family"] = ["Helvetica", "Arial", "DejaVu Sans"]
-    fig1(out); fig2(out); print("wrote", out)
+    fig1(out); fig_limits(out); fig2(out); print("wrote", out)

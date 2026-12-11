@@ -215,6 +215,27 @@ Route 70 SC-1 (PPM-128, stations 199+50 to 209+50, the only sheet of it, 11 task
 The pin cannot build tasks on the rebuilt training sheets, so `d1-real-held` is made, and those sheets kept out
 of a draw, with Stage 3's draw (item 7). `eval delta` takes `--run-also` and `--base-also` and prints Gate A.
 
+**Cut 2026-12-06** (Robert: yes). `pin/training-1b` is commit `b9aeef6e`, in a worktree of its own
+(`.claude/worktrees/pin-1b`; the first pin's worktree stays at `pin/training-1`, so its runs can still be carried
+on). It adds three sets to the pin and touches no task type, prompt, tool or verifier file:
+
+- `d1-dev-b` and `d1-real-dev-b`: the two names and the two manifests. Both rebuild on the pin to the ids main
+  wrote.
+- `d1-real-held`: 48 tasks, four of each of the twelve real types, twelve a sheet, on the four held sheets. (The
+  plan said 44: the training sheets' catalogue has since gained the construction callouts. The 8 whole jobs on
+  those sheets are in no set.) The four sheets were rebuilt after the pin was cut, so their folders, their rows
+  of the redraft manifest and the training sheets' catalogue are brought from main. The pin leaves them out of
+  its own catalogue, which holds the 67 sheets it held, and `d1-real`, `d1-real-dev`, `d1-real-hard` and `d1-dev`
+  check clean against a fresh build as they do at the first pin. All 48 tasks build on the pin to main's ids;
+  the reference scores 100 and an empty answer 0 on every one. On main the set is `eval.taskset.HELD_NAMES`,
+  outside `NAMES`, with `held_problems` as its tripwire and `d1-real` as the mix `eval delta` reads it under.
+
+A `d1-dev` episode started on the new pin carries the tool hash, prompt hash, verifier, harness, spec and
+generator that the capped base's runs carry, so a run at 1b is like for like with a run at 1.
+`queue-base-pin.sh` runs the three sets when `SETS` names them and refuses them on a pin without them. The
+base's three runs on them are written as `results/e3-lms/chain-2026-12-06-base-pin1b.sh` (157 episodes a pass,
+about 13 hours for the three) and are not started.
+
 **Read 2026-12-01: the base's three runs.** (The Mac restarted at 23:41 on Nov 30, out of memory, with run 3
 at 23 of 24 on `d1-real-dev`; it was carried on with `--resume` and ended at 00:02. Every read is kept in
 `results/e3-lms/reads-2026-12-01/`, with `read.sh` and `noise.py` that made them.)
@@ -335,6 +356,15 @@ both, so the base is not run at them: the harm is not the decode settings'. One 
 24 real tasks taken alike at temperature 0.6 (+14.3, +1.2 to +27.3; 52.4 to 66.7), on a set where the base's
 own three runs span 54.5 to 67.9; under the mix it is +7.8 and inside. Not followed unless a later file is
 close on the real sheets.
+
+**The strength read, 2026-12-05** (`STRENGTH.md` §4; the four files ran on the PC on Dec 3 and 4, one run each
+against the capped base's three). No part-strength file passes Gate A and keeps a gain. T1 at half keeps +3.9 on
+`d1-dev` (inside the noise; +11.9 at full strength) and still sticks in 6 episodes of 50; at a quarter every harm
+line passes and nothing is gained (-7.4). T1-real's step 48 at half still loses on `d1-dev` beyond the noise
+(-8.7) and sticks as often as at full strength. Both adapters at half in one file: -3.3, with 22 tasks at 100
+against the base's 8 and 12 at 0 against 2, 11 of the 12 handed in as done. The second outcome above: the harm
+and the gain fall together, and the data carries the plan. Stage 4's gentle arm (B) asks nearly what this sweep
+asked; I would drop it, which leaves two arms and about $17 (Robert's call).
 
 ### Stage 3. Rebuild the data (free, on the Mac; the bulk of the work)
 
@@ -498,6 +528,45 @@ Where the checks stand, 2026-12-03, on the recording in `results/grounded-3` (co
 
 Not met: the drafter on real sheets, the distinct turns, five seeded types. Met: the first turn, the real
 types' counts, the held-out sheets.
+
+**2026-12-06**, on the Mac, free:
+
+- *The five seeded types.* `d1-train-thin`: 150 tasks, thirty of each of the five, on seeds 30000 to 30149 and
+  `d1-test`'s other dials. The drafter records 150 of 150 at 100, and 120 faulted copies are made. Every seeded
+  type now has 105 or more training tasks. The recording is thirteen sets: 6,444 references and 6,086 faulted
+  copies, 12,530 conversations. The check is met.
+- *The drafter on the 33 real practice tasks.* 25 at 100 with a clean audit (19 on Dec 3): 17 of 24 on
+  `d1-real-dev` and 8 of 9 on `-b`. Sheet set-up is 4 of 4 and the table on a crowded sheet 2 of 2:
+  - Set-up failed on the sheets' annotation setting (next item). The drafter read the scale off the lettering
+    and got 18.75 ft to the inch, at which the stretch falls off the paper. It now takes a scale from lettering
+    only when it is one the office plots at, and otherwise tries the office's own, larger first.
+  - Where the top-left corner of the paper holds the sheet's own lettering, the table is now moved on, corner by
+    corner, each place searched on the paper and through the view (the routine a turned sheet already used).
+
+  Neither change alters a kept recording: every scale read off lettering in the thirteen sets is 40 or 50, and
+  no task was left unrecorded for either reason. What it still misses: the title block (3) and the blank sheet
+  and whole plan sheet short on the title block alone (4), which wait on a ruling (the request states two
+  fields, the check wants every field of the border), and one bearing. 30 of 33 is out of reach without that
+  ruling.
+- *A difference between the training sheets and the eval's, found on the way.* Every real sheet of the eval's
+  catalogue (67) carries the annotation setting it was redrafted with on Oct 10 (`annotation_paper`: station
+  numbers 0.32 in off the line, tick half-length 0.2 in). The 21 training sheets, rebuilt on Nov 26, carry
+  today's (0.12 in and 0.07 in). A task letters the model at the spec's 0.12 in on either. So the rule the training conversations
+  show for a sheet with no scale given (the numbers stand 6 ft off the line, the file says 0.12 in, so 50 ft to
+  the inch) gives 6 / 0.32 = 18.75 on every eval sheet. The drafter now handles that, and no training
+  conversation shows it, because no training sheet has the old setting. What the runs show: on the 4 tasks of
+  `d1-real-dev` that make a view, the base set 50 ft to the inch (the sheets' scale) in 11 of 12 episodes over
+  its three runs; T1, step 48 and step 96 at full strength set 50 in 5 of 12, 40 first in four, and 30, 60 and
+  100 once each. None set 18.75. Not settled as a cause. The fix would give the training sheets the eval
+  sheets' setting and record `d1-train-real` again (about 21 conversations would then show the turn to the
+  office's scales). It changes those sheets' task ids, `d1-real-held`'s among them, so it is decided before the
+  base runs on that set (Robert's call).
+
+| check | stands at, 2026-12-06 |
+|---|---|
+| 100 training tasks a type | met: the 16 seeded types 105 or more, the 12 real types 111 to 413 |
+| the reference drafter on the 33 real practice tasks | 25 at 100 (target 30; 7 of the 8 misses are the title block) |
+| distinct assistant turns | not measured again (20.7% on Dec 3; target 25%) |
 
 ### Stage 4. Choose the recipe (about $30, needs a go)
 

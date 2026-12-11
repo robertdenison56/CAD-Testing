@@ -112,6 +112,13 @@ STEPS=(
   "ckpt d1-dev" "ckpt d1-real-dev" "ckpt pilot-dev" "ckpt d1-test" "ckpt d1-real"
   "ckpt d1-real-hard" "ckpt d1-test-hard" "ckpt hard-pilots"
 )
+# The second validation sets and the held real set (FIX_PLAN.md Stage 1; in a pin from pin/training-1b on) are run
+# only when SETS names them, after the sets above, as the ckpt kind (the capped base is read as a checkpoint is):
+# a queue of every set plans what it always did, on any pin.
+LATER_SETS=(d1-dev-b d1-real-dev-b d1-real-held)
+for s in $LATER_SETS; do
+  [[ " $SETS " == *" $s "* ]] && STEPS+=("ckpt $s")
+done
 
 log() {
   if (( DRY )); then echo "# $*"; else echo "$(date '+%Y-%m-%d %H:%M:%S') $*" >> "$LOG"; fi
@@ -288,6 +295,9 @@ fi
 dirty=$(git -C "$WT" status --porcelain -- src tests benchmarks 2> /dev/null)
 [[ -z $dirty ]] || refuse "$WT has uncommitted changes in src, tests or benchmarks"
 [[ -f "$WT/$SHEET" ]] || refuse "no $SHEET in $WT"
+for s in $LATER_SETS; do
+  [[ " $SETS " == *" $s "* && ! -f "$WT/benchmarks/tasksets/$s.json" ]] && refuse "the pin has no task set $s (pin/training-1b is the first with it)"
+done
 for flag in --system-extra --thinking; do
   grep -q -- "\"$flag\"" "$WT/src/roaddraft/eval/__main__.py" 2> /dev/null || refuse "the pin's harness has no $flag"
 done

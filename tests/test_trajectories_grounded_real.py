@@ -65,3 +65,33 @@ def test_two_bearings_that_meet_are_set_apart(tmp_path):
     task = ts.task_from_entry(_entry("PPM-129", "real-bearings"))
     row = g.record_task(task, "vague", out_root=tmp_path, run_id="t")
     assert row["kept"], (row["termination"], row["effective"], row["error"], row["lost"])
+
+
+def _practice(task_id):
+    """A task of the real practice sets: the drafter is run on those as a diagnostic only
+    (FIX_PLAN.md, Stage 3), and nothing recorded on them is ever a training conversation."""
+    for name in ("d1-real-dev", "d1-real-dev-b"):
+        rows = ts.entries(name, task_ids=[task_id])
+        if rows:
+            return ts.task_from_entry(rows[0])
+    raise KeyError(task_id)
+
+
+def test_lettering_that_gives_no_office_scale_does_not_set_the_view(tmp_path):
+    """A catalogue sheet keeps the annotation setting it was redrafted with (station numbers
+    0.32 in off the line) while a task letters its model at the spec's 0.12 in, so the scale
+    read off the lettering is 18.75 ft to the inch: not one the office plots at.  The drafter
+    says so and tries the office's own (2026-12-06; it had set the view to 18.75 and stopped)."""
+    row = g.record_task(_practice("D1-000000-aba0e5bca1eb"), "vague", out_root=tmp_path, run_id="t")
+    assert row["kept"], row
+    said = "".join(path.read_text() for path in (tmp_path / "episodes").glob("*.jsonl"))
+    assert "does not give the scale" in said and '"feet_per_inch": 18.75' not in said
+
+
+def test_a_table_is_moved_off_a_corner_the_sheets_own_lettering_holds(tmp_path):
+    """L-39 has lettering of its own in the top-left corner of the paper: the table is taken
+    off and set in the next corner (2026-12-06; the drafter had stopped there)."""
+    row = g.record_task(_practice("D1-000000-46d73ff5c6ec"), "vague", out_root=tmp_path, run_id="t")
+    assert row["kept"], row
+    said = "".join(path.read_text() for path in (tmp_path / "episodes").glob("*.jsonl"))
+    assert "so the top-left corner of L-39 is taken" in said and "bottom-left corner" in said

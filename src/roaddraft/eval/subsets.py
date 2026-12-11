@@ -13,6 +13,10 @@ holds every task of the subset with no episode unfinished or ended in error, and
 Runpod route (``ROUTES``).  The board ranks such runs in a table of their own under the set, tagged partial to
 save cost, beside every full run of the set re-scored on the same tasks.  ``d1-test`` has no subset: its types
 hold 6 or 7 tasks, so five a type would save a fifth of a row.
+
+2026-12-05 (Robert: cost is "not necessary for the evaluation"): the board no longer ranks a subset run.  Its
+subset tables went with the cost column, and a subset run is listed with the partial runs, without a score,
+counted against the whole set (``report.board``).  The draw, the file and ``--subset`` are unchanged.
 """
 from __future__ import annotations
 

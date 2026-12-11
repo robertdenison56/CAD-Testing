@@ -42,6 +42,69 @@ def test_second_dev_sets_are_new_tasks_in_the_first_ones_mix():
     assert tasksets.is_real("d1-real-dev-b") and not tasksets.is_real("d1-dev-b")
 
 
+def test_the_held_set_is_the_real_types_on_the_sheets_no_run_trains_on():
+    """``d1-real-held``: four of each of the twelve real types, one a held sheet, on the four
+    training sheets the draw leaves out; its tasks are recorded in ``d1-train-real`` and are in
+    no set of ``NAMES``; the training script's list of those sheets is the package's."""
+    import importlib.util
+    from roaddraft.tasks.real import HELD_SHEET_IDS, TRAIN_SHEET_IDS
+    from roaddraft.tasks.types import REAL_TASK_TYPES
+    held = tasksets.load("d1-real-held")["tasks"]
+    assert len(held) == 48 and len({t["task_id"] for t in held}) == 48
+    assert Counter(t["task_type"] for t in held) == {ty: 4 for ty in REAL_TASK_TYPES}
+    assert Counter(t["sheet_id"] for t in held) == {s: 12 for s in HELD_SHEET_IDS}
+    assert HELD_SHEET_IDS < TRAIN_SHEET_IDS
+    assert tasksets.is_real("d1-real-held") and "d1-real-held" not in tasksets.NAMES
+    assert tasksets.held_problems() == []
+    assert tasksets.check("d1-real-held") == []
+    spec = importlib.util.spec_from_file_location(
+        "training_lora_for_held", tasksets.REPO / "scripts" / "training_lora.py")
+    lora = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(lora)
+    assert set(lora.HELD_OUT_SHEETS) == set(HELD_SHEET_IDS)
+
+
+def _annotation_settings(sheets):
+    """The annotation settings the drawings of ``sheets`` are saved with, as a set."""
+    import json
+    import re
+    found = set()
+    for s in sheets:
+        for name in s.files:
+            block = re.search(r'"annotation_paper": (\{[^}]*\})', (s.folder / name).read_text())
+            found.add(json.dumps(json.loads(block.group(1)), sort_keys=True) if block else "none")
+    return found
+
+
+def test_every_redrafted_sheet_is_saved_with_one_annotation_setting():
+    """A real task letters its model at the spec's sizes whatever the drawing's own annotation
+    setting says.  The training sheets, rebuilt after the engine's default changed, said
+    station numbers stand 0.12 in off the line where every eval sheet says 0.32 in: on a
+    training sheet the setting gave the plot scale away and on an eval sheet it gives none, so
+    the training conversations showed a rule the eval sheets break (aligned 2026-12-11;
+    ``examples/ppm_redraft/ppmbuild.py`` saves every drawing with the one setting)."""
+    from roaddraft.tasks.real import _all_sheets, real_sheets, train_sheets
+    ours = _annotation_settings(real_sheets())
+    assert ours == {'{"label_offset_in": 0.32, "text_height_in": 0.1, "tick_half_len_in": 0.2}'}
+    assert _annotation_settings(train_sheets()) == ours
+    assert len(_all_sheets()) == len(real_sheets()) + len(train_sheets())
+
+
+def test_a_held_task_off_its_sheets_or_in_an_eval_set_is_named(tmp_path):
+    import json
+    import shutil
+    for path in tasksets.TASKSETS_DIR.glob("*.json"):
+        shutil.copy(path, tmp_path / path.name)
+    manifest = json.loads((tmp_path / "d1-real-held.json").read_text())
+    stray = dict(tasksets.load("d1-real-dev")["tasks"][0])
+    manifest["tasks"].append(stray)
+    (tmp_path / "d1-real-held.json").write_text(json.dumps(manifest))
+    problems = tasksets.held_problems(tmp_path)
+    assert any("not a held sheet" in p for p in problems)
+    assert any("no real training set records" in p for p in problems)
+    assert any("in a set of NAMES" in p for p in problems)
+
+
 def test_d1_test_is_balanced_over_curves_and_equations_and_mixes_the_rest():
     test = tasksets.load("d1-test")["tasks"]
     curves = Counter(t["curves"] for t in test)
@@ -236,7 +299,7 @@ def test_the_training_sets_share_nothing_with_any_eval_set():
                                     "d1-train-crowd", "d1-train-revise",
                                     "d1-train-twist-widths", "d1-train-revise-base",
                                     "d1-train-breaks", "d1-train-bulk", "d1-train-notes",
-                                    "d1-train-bulk-jobs")
+                                    "d1-train-bulk-jobs", "d1-train-thin")
     train, hard, *_rest = (tasksets.load(n) for n in tasksets.TRAIN_NAMES)
     assert [t["seed"] for t in train["tasks"]] == list(tasksets.TRAIN_SEEDS)
     kept = [s for s in tasksets.TRAIN_HARD_SEEDS if s not in hard["skipped_seeds"]]
@@ -250,6 +313,29 @@ def test_the_training_sets_share_nothing_with_any_eval_set():
                              | set(tasksets.TRAIN_TWIST_WIDTH_SEEDS))
     assert not eval_seeds & set(tasksets.TRAIN_REVISE_BASE_SEEDS)
     assert not eval_seeds & set(tasksets.TRAIN_BREAKS_SEEDS)
+
+
+def test_the_thin_types_set_brings_every_seeded_type_to_a_hundred_training_tasks():
+    """``d1-train-thin`` (2026-12-06): thirty more of each of the five types only ``d1-train``
+    held, on seeds of its own that no other set draws; with it every seeded eval type has a
+    hundred training tasks (FIX_PLAN.md, Stage 3)."""
+    manifest = tasksets.load("d1-train-thin")
+    thin = manifest["tasks"]
+    assert manifest["skipped_seeds"] == [] and [t["seed"] for t in thin] == list(tasksets.TRAIN_THIN_SEEDS)
+    assert Counter(t["task_type"] for t in thin) == {ty: 30 for ty in tasksets.THIN_TYPES}
+    assert set(tasksets.THIN_TYPES) < set(tasksets.SEEDED_TYPES)
+    for ty in tasksets.THIN_TYPES:   # every type on every curve count, with and without an equation
+        rows = [t for t in thin if t["task_type"] == ty]
+        assert {t["curves"] for t in rows} == set(tasksets.CURVES)
+        assert {t["equations"] for t in rows} == {True, False}
+    for name in tasksets.NAMES + tuple(n for n in tasksets.TRAIN_NAMES + tasksets.PROBE_TRAIN_NAMES
+                                       if n != "d1-train-thin"):
+        other = tasksets.load(name)["tasks"]
+        assert not {t["seed"] for t in other if "seed" in t} & set(tasksets.TRAIN_THIN_SEEDS), name
+        assert not {t["task_id"] for t in other} & {t["task_id"] for t in thin}, name
+    held = Counter(t["task_type"] for n in tasksets.TRAIN_NAMES for t in tasksets.load(n)["tasks"])
+    assert all(held[ty] >= 100 for ty in tasksets.SEEDED_TYPES), {ty: held[ty] for ty in tasksets.SEEDED_TYPES}
+    assert tasksets.check("d1-train-thin") == []
 
 
 def test_the_twisted_training_set_is_every_seed_twisted_over_the_types_a_twist_changes():

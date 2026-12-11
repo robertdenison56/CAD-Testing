@@ -179,6 +179,15 @@ HARD_NAMES = ("d1-test-hard", "d1-real-hard")
 #: ``d1-real-dev-b``, every catalogue task on ``d1-real-dev``'s sheets that it does not hold
 DEV_B_NAMES = ("d1-dev-b", "d1-real-dev-b")
 NAMES = SEEDED_NAMES + REAL_NAMES + PROBE_NAMES + HARD_NAMES + DEV_B_NAMES
+#: the third validation set on real sheets (2026-12-06, FIX_PLAN.md Stage 1 item 4): every task
+#: of the twelve real types on the four training sheets no training run may show
+#: (``tasks.real.HELD_SHEET_IDS``), 48 tasks, four of each type.  It reads what a loss cannot:
+#: whether a new sheet of a project the model trained on works.  Never ranked.  Kept out of
+#: ``NAMES``: its sheets are training sheets and its tasks are in ``d1-train-real``'s manifest,
+#: where the draw leaves them out (``scripts/training_lora.py``, ``HELD_OUT_SHEETS``), so the
+#: rule that a training set shares nothing with a set in ``NAMES`` is not its rule.  Its own:
+#: ``held_problems``.  The whole jobs on those sheets (8) are in no set
+HELD_NAMES = ("d1-real-held",)
 #: the validated real-sheet tasks the real sets are drawn from
 REAL_CATALOG = REPO / "benchmarks" / "real_tasks" / "catalog.json"
 #: the validated whole-job tasks (tasks.types.REAL_JOB_TYPES), ``d1-real-hard``'s own
@@ -218,6 +227,8 @@ TRAIN_NAMES += ("d1-train-bulk",)
 TRAIN_NAMES += ("d1-train-notes",)
 #: ... and the rest of a real sheet's jobs on bulked sheets (2026-12-01)
 TRAIN_NAMES += ("d1-train-bulk-jobs",)
+#: ... and more of the five seeded types only ``d1-train`` holds (2026-12-06)
+TRAIN_NAMES += ("d1-train-thin",)
 TRAIN_SEEDS = range(10000, 11200)
 TRAIN_HARD_SEEDS = range(12000, 12300)
 #: ``d1-train-twist`` (2026-11-11): twisted sheets on seeds of their own, over the seeded
@@ -247,6 +258,12 @@ TWIST_WIDTH_TYPES = ("pavement", "pavement-widths", "plan-sheet-pavement")
 #: ``d1-train-revise-base`` (2026-11-13): the same changes, left for the drafter to make in
 #: the base drawing that holds the design, on seeds of their own
 TRAIN_REVISE_BASE_SEEDS = range(18000, 18300)
+#: ``d1-train-thin`` (2026-12-06, FIX_PLAN.md Stage 3's count of 100 training tasks a type): the
+#: five seeded types that only ``d1-train`` holds, 75 to 78 tasks each, thirty more of each on
+#: seeds of their own and ``d1-test``'s other dials
+TRAIN_THIN_SEEDS = range(30000, 30150)
+THIN_TYPES = ("attach-reference", "create-alignment", "draw-alignment", "layer-setup",
+              "pavement-edges")
 #: ``d1-train-breaks`` (2026-11-13): the sheet count and the breaks left to the drafter
 #: (``tasks.breaks``), on seeds of their own
 TRAIN_BREAKS_SEEDS = range(17000, 17300)
@@ -630,6 +647,36 @@ def _twist_width_entry(seed: int, index: int) -> dict:
     raise RuntimeError(f"seed {seed}: no twisted width task generates")
 
 
+def thin_dials(index: int) -> dict:
+    """The dials of the ``index``-th task of ``d1-train-thin``: the type cycles
+    through ``THIN_TYPES``, and each turn of the types steps the rest as
+    ``d1-test`` steps them (curves 1, 2, 3; an equation every other three turns;
+    one sheet or two, flipping every six)."""
+    turn = index // len(THIN_TYPES)
+    return {"curves": CURVES[turn % len(CURVES)], "equations": bool((turn // len(CURVES)) % 2),
+            "sheets": 1 + (turn // (2 * len(CURVES))) % 2,
+            "task_type": THIN_TYPES[index % len(THIN_TYPES)]}
+
+
+def _thin_entry(seed: int, index: int) -> dict:
+    """The ``index``-th entry of ``d1-train-thin``.  The type is kept (the set
+    exists for its types): a seed the generator cannot lay out on two sheets
+    takes one, and the entry says so; ``RuntimeError`` when the type cannot be
+    made on the seed either way (the seed is then left out and named)."""
+    d = thin_dials(index)
+    for sheets in ((d["sheets"], 1) if d["sheets"] != 1 else (1,)):
+        try:
+            task = make_task(seed, d["curves"], d["equations"], d["task_type"], sheets)
+        except (ValueError, AssertionError):
+            continue
+        entry = {"seed": seed, "curves": d["curves"], "equations": d["equations"],
+                 "task_type": d["task_type"], "sheets": sheets, "task_id": task.task_id}
+        if sheets != d["sheets"]:
+            entry["dialed"] = {"task_type": d["task_type"], "sheets": d["sheets"]}
+        return entry
+    raise RuntimeError(f"seed {seed}: no {d['task_type']} task generates")
+
+
 def _entry(seed: int, index: int, twist: bool = False) -> dict:
     """The ``index``-th entry of a set on ``d1-test``'s dials; ``twist`` for a
     twisted task on ``twist_dials`` (the entry then says so)."""
@@ -718,7 +765,8 @@ TRAIN_CATALOG = REPO / "benchmarks" / "real_tasks" / "catalog-train.json"
 
 def is_real(name: str) -> bool:
     """Whether ``name`` is a set on the redrafted sample sheets."""
-    return name in REAL_NAMES or name in ("d1-real-hard", "d1-real-dev-b") or name in REAL_TRAIN_NAMES
+    return (name in REAL_NAMES or name in ("d1-real-hard", "d1-real-dev-b") or name in REAL_TRAIN_NAMES
+            or name in HELD_NAMES)
 
 
 def is_probe(name: str) -> bool:
@@ -944,6 +992,18 @@ def build_real(name: str, catalog_path=None) -> dict:
                 "catalog_verifier": cat.get("verifier_version"),
                 "groups": {key: groups[key] for key, _, _ in REAL_GROUPS if groups[key]},
                 "tasks": entries}
+    if name in HELD_NAMES:
+        from roaddraft.tasks.real import HELD_SHEET_IDS
+        cat = load_catalog(catalog_path or TRAIN_CATALOG)
+        entries = [dict(_real_entry(t), train=True) for t in cat["tasks"]
+                   if t["sheet_id"] in HELD_SHEET_IDS and t["type"] in REAL_TASK_TYPES]
+        groups = Counter(e["group"] for e in entries)
+        return {"taskset": name, "generator_version": REAL_GENERATOR_VERSION,
+                "spec_version": DRAFTING_SPEC_V1["version"], "spec_hash": spec_hash(DRAFTING_SPEC_V1),
+                "source": "benchmarks/real_tasks/catalog-train.json",
+                "catalog_verifier": cat.get("verifier_version"),
+                "groups": {key: groups[key] for key, _, _ in REAL_GROUPS if groups[key]},
+                "tasks": entries}
     cat = load_catalog(catalog_path)
     tasks = cat["tasks"]
     dev = set(real_dev_sheets(tasks))
@@ -1065,6 +1125,17 @@ def build(name: str) -> dict:
         for i, seed in enumerate(TRAIN_BREAKS_SEEDS):
             try:
                 tasks.append(_breaks_entry(seed, i))
+            except RuntimeError:
+                skipped.append(seed)
+        return {"taskset": name, "generator_version": GENERATOR_VERSION,
+                "spec_version": DRAFTING_SPEC_V1["version"],
+                "spec_hash": spec_hash(DRAFTING_SPEC_V1), "skipped_seeds": skipped,
+                "tasks": tasks}
+    elif name == "d1-train-thin":
+        tasks, skipped = [], []
+        for i, seed in enumerate(TRAIN_THIN_SEEDS):
+            try:
+                tasks.append(_thin_entry(seed, i))
             except RuntimeError:
                 skipped.append(seed)
         return {"taskset": name, "generator_version": GENERATOR_VERSION,
@@ -1241,6 +1312,29 @@ def shared(train: dict, held_out: dict) -> List[str]:
     return problems
 
 
+def held_problems(root=None) -> List[str]:
+    """What is wrong with ``d1-real-held``, from the manifests on disk: empty when
+    every task of it is on a held sheet (``tasks.real.HELD_SHEET_IDS``), is a task
+    ``d1-train-real`` records (so the draw's rule covers it) and is in no set of
+    ``NAMES``.  A test holds it empty, beside ``train_overlap``."""
+    from roaddraft.tasks.real import HELD_SHEET_IDS, TRAIN_SHEET_IDS
+    problems: List[str] = []
+    if not HELD_SHEET_IDS <= TRAIN_SHEET_IDS:
+        problems.append(f"held sheets that are not training sheets: {sorted(HELD_SHEET_IDS - TRAIN_SHEET_IDS)}")
+    recorded = {e["task_id"] for name in REAL_TRAIN_NAMES for e in load(name, root)["tasks"]}
+    others = {e["task_id"] for name in NAMES for e in load(name, root)["tasks"]}
+    for name in HELD_NAMES:
+        rows = load(name, root)["tasks"]
+        problems += [f"{name}: {e['task_id']} is on {e.get('sheet_id')}, not a held sheet"
+                     for e in rows if e.get("sheet_id") not in HELD_SHEET_IDS]
+        ids = {e["task_id"] for e in rows}
+        if ids - recorded:
+            problems.append(f"{name}: {len(ids - recorded)} task(s) no real training set records")
+        if ids & others:
+            problems.append(f"{name}: {len(ids & others)} task(s) are in a set of NAMES")
+    return problems
+
+
 def train_overlap(root=None) -> List[str]:
     """Everything a training set shares with an eval set or with the other
     training set, from the manifests on disk: empty when the training data is
@@ -1372,9 +1466,10 @@ __all__ = ["NAMES", "SEEDED_NAMES", "REAL_NAMES", "REAL_CATALOG", "REAL_PER_GROU
            "TRAIN_REVISE_SEEDS", "revise_dials", "TRAIN_TWIST_WIDTH_SEEDS", "TWIST_WIDTH_TYPES",
            "twist_width_dials", "TRAIN_REVISE_BASE_SEEDS", "revise_base_dials", "shared",
            "train_overlap", "TRAIN_BREAKS_SEEDS", "breaks_dials",
-           "TRAIN_BULK_SEEDS", "bulk_dials", "REAL_TRAIN_NAMES", "TRAIN_CATALOG",
+           "TRAIN_BULK_SEEDS", "bulk_dials", "REAL_TRAIN_NAMES", "TRAIN_CATALOG", "HELD_NAMES", "held_problems",
            "TRAIN_NOTES_SEEDS", "notes_dials", "TRAIN_BULK_JOBS_SEEDS", "BULK_JOB_TYPES",
-           "jobs_dials", "SEEDED_MAKERS"]
+           "jobs_dials", "SEEDED_MAKERS", "TRAIN_THIN_SEEDS", "THIN_TYPES",
+           "thin_dials"]
 
 
 # ------------------------------------------------------------ stage T2 (2026-11-15)
