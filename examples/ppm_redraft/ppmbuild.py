@@ -124,6 +124,16 @@ def names_for(dig):
     return project, code, num, sid
 
 
+#: the annotation setting every redrafted drawing carries.  The first redraft (2026-10-10) was
+#: saved with what was then the engine's default; the default changed two days later (2697ee50),
+#: and the 21 training sheets, rebuilt in November, were saved with the new one: station numbers
+#: 0.12 in off the line where every eval sheet says 0.32.  A task letters its model at the
+#: spec's 0.12 in whatever this says, so on a training sheet the setting gave the plot scale away
+#: (6 ft / 0.12 in = 50 ft to the inch) and on an eval sheet it gives no scale at all (18.75).
+#: The drawing commands of a build give their sizes outright, so nothing drawn reads this.
+REDRAFT_PAPER = {"text_height_in": 0.1, "tick_half_len_in": 0.2, "label_offset_in": 0.32}
+
+
 class Doc:
     def __init__(self, name, out):
         self.s = Session(project_name=name, out_dir=out)
@@ -177,6 +187,9 @@ class Doc:
         return name
 
     def save(self, path):
+        # every drawing is saved with one annotation setting, whenever it is built: a
+        # document's setting must not tell a sheet built in October from one built since
+        self.s.bus.doc.settings["annotation_paper"] = dict(REDRAFT_PAPER)
         return self.ask("save_document", {"path": str(path)})["path"]
 
 

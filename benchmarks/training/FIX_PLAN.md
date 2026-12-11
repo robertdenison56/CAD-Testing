@@ -236,6 +236,18 @@ generator that the capped base's runs carry, so a run at 1b is like for like wit
 base's three runs on them are written as `results/e3-lms/chain-2026-12-06-base-pin1b.sh` (157 episodes a pass,
 about 13 hours for the three) and are not started.
 
+**Tag moved 2026-12-11** (Robert: "Align, then run"). `pin/training-1b` is now commit `45f07d22`, one commit on
+`b9aeef6e`: the twelve drawings of the four held sheets are saved with the annotation setting every catalogue
+sheet carries (Stage 3, 2026-12-11). Nothing else in them changes, and no task id, manifest, prompt, tool or
+verifier file changes; a test in the pin holds the held sheets to the catalogue's setting. No run had been made
+at the old commit. On the new one the seven sets (`d1-dev`, `d1-real-dev`, `d1-real`, `d1-real-hard`, `d1-dev-b`,
+`d1-real-dev-b`, `d1-real-held`) check clean against a fresh build, and the reference scores 100 and an empty
+answer 0 on all 48 held tasks. The tag is local and not pushed.
+
+The base's three runs were started the same day (`chain-2026-12-06-base-pin1b.sh`, log beside it). They wait
+for the queue ahead of them on the PC (`queue-2026-12-09-bonsai-resume.sh`, another session's), and that queue
+is waiting for the PC: RobertsPC has been off the LM Link since Dec 9. Nothing runs until it is back.
+
 **Read 2026-12-01: the base's three runs.** (The Mac restarted at 23:41 on Nov 30, out of memory, with run 3
 at 23 of 24 on `d1-real-dev`; it was carried on with `--resume` and ended at 00:02. Every read is kept in
 `results/e3-lms/reads-2026-12-01/`, with `read.sh` and `noise.py` that made them.)
@@ -560,12 +572,43 @@ types' counts, the held-out sheets.
   100 once each. None set 18.75. Not settled as a cause. The fix would give the training sheets the eval
   sheets' setting and record `d1-train-real` again (about 21 conversations would then show the turn to the
   office's scales). It changes those sheets' task ids, `d1-real-held`'s among them, so it is decided before the
-  base runs on that set (Robert's call).
+  base runs on that set (Robert's call). Done on 2026-12-11, below; the ids did not change.
 
 | check | stands at, 2026-12-06 |
 |---|---|
 | 100 training tasks a type | met: the 16 seeded types 105 or more, the 12 real types 111 to 413 |
 | the reference drafter on the 33 real practice tasks | 25 at 100 (target 30; 7 of the 8 misses are the title block) |
+| distinct assistant turns | not measured again (20.7% on Dec 3; target 25%) |
+
+**2026-12-11**, on the Mac, free (Robert: "Align, then run"):
+
+- *The training sheets carry the eval sheets' annotation setting.* The 63 drawings of the 21 training sheets
+  now say what every catalogue sheet says: station numbers 0.32 in off the line, tick half-length 0.2 in. That
+  one block is the whole change to each file. `examples/ppm_redraft/ppmbuild.py` saves every drawing with that
+  setting (`REDRAFT_PAPER`), so a rebuild keeps it: PPM-129 rebuilt gives its three drawings byte for byte. A
+  test holds every redrafted sheet, eval or training, to the one setting.
+- *No task id changes.* I wrote on Dec 6 that the ids would change; they do not, because the id is not made
+  from that setting. The catalogue (212 tasks, the same 3 pairings left out, reference 100 and start 0 on every
+  one) and the manifests of `d1-train-real` and `d1-real-held` are byte for byte what they were. What changes is
+  the start drawing each task hands over, so the held sheets in the pin had to change too (Stage 1, tag moved).
+- *`d1-train-real` recorded again.* 208 of 212 at 100 (210 before), 187 faulted copies (189). The recording is
+  thirteen sets and 12,526 conversations. The recording of before is kept in `results/grounded-3-before-align`.
+  All 21 sheet set-ups are kept, and each now shows the turn an eval sheet needs: the lettering gives 18.75 ft
+  to the inch, the office plots no plan at that, so the office's scales are tried, 40 first, and 50 is taken
+  when 40 does not fit the paper.
+- *What the change brought out.* The drafter letters stationing at the drawing's own setting (it sets the
+  annotation scale and gives `annotate_stationing` no sizes). On a training sheet that was the spec's 0.12 in
+  off the line with 0.14 in ticks until today; it is now 0.32 in and 0.4 in ticks, which is what the same calls
+  have always given on an eval sheet. The check passes both at the vague level (any tick from 0.05 to 1.0 in,
+  the label read where it stands). The cost is room: the two whole jobs on PPM-140 are no longer recorded,
+  because with the numbers 16 ft off the line no clear place is left for one note. Open, Robert's call: have
+  the drafter give the office's sizes outright where the drawing's setting is not the office's. That would
+  change the 62 kept recordings that letter stationing on a real sheet, and no seeded one.
+
+| check | stands at, 2026-12-11 |
+|---|---|
+| 100 training tasks a type | met, as on Dec 6 (the real set is 4 conversations smaller) |
+| the reference drafter on the 33 real practice tasks | 25 at 100, unchanged (those sheets did not change) |
 | distinct assistant turns | not measured again (20.7% on Dec 3; target 25%) |
 
 ### Stage 4. Choose the recipe (about $30, needs a go)
