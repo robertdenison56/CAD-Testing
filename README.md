@@ -43,6 +43,7 @@ Track D closed on 2026-11-16: what the board found is written up in `docs/Track_
 |  | prism-ml/bonsai-27b · single · vague | default | – | – | 52.4 | 52.7 | – | 8.5 | 24.0 | 4 of 5 |
 |  | gpt-6-astra (medium) via codex · single · vague | medium | – | – | 96.6 | 88.3 | – | 91.7 | – | 3 of 5 |
 |  | openai/gpt-oss-20b · single · vague | medium (default) | – | – | – | 41.2 | 1.1 † | – | 20.1 | 3 of 5 |
+|  | mistralai/ministral-3-3b · single · vague | default | – | – | – | 42.8 | – | – | 14.9 | 2 of 5 |
 |  | qwen/qwen3.5-9b · single · vague · system extra conventions-v1@89b9a471 | default | – | – | 64.3 | 65.3 | – | – | – | 2 of 5 |
 |  | zai-org/glm-4.6v-flash · single · vague | default | – | – | 25.2 | 13.6 | – | – | – | 2 of 5 |
 |  | glm-5.3 · single · vague | default | – | – | 66.5 | – | – | – | – | 1 of 5 |
@@ -98,8 +99,9 @@ Notes on `d1-test`:
 | 12 | google/gemma-4-12b · single · vague | thinking on | **59.0** | 54.1–64.2 | 100.0 ± 0.0 (n 25) | 53.2 ± 9.1 (n 25) | 57.1 ± 10.5 (n 25) | 25.8 ± 14.2 (n 25) | 62.7 | 9% | 30% | 2% | 100 × 1 | `e3-d1-real-gemma-4-12b-q8-lms-single-vague-v3` |
 | 13 | mistralai/Mistral-Small-4-119B-2603-NVFP4 · single · vague | high | **56.0** | 51.0–61.2 | 85.0 ± 7.5 (n 25) | 54.8 ± 11.5 (n 25) | 58.3 ± 9.5 (n 25) | 25.9 ± 12.5 (n 25) | 61.0 | 10% | 21% | 2% | 100 × 1 | `e3-d1-real-mistral-small-4-single-vague-v3` |
 | 14 | prism-ml/bonsai-27b · single · vague | default | **52.7** | 48.5–57.1 | 98.5 ± 2.2 (n 25) | 48.7 ± 8.5 (n 25) | 47.8 ± 10.9 (n 25) | 15.7 ± 9.2 (n 25) | 55.4 | 8% | 30% | 0% | 100 × 1 | `e3-d1-real-bonsai-27b-q1-lms-single-vague-v3` |
-| 15 | openai/gpt-oss-20b · single · vague | medium (default) | **41.2** | 35.5–46.5 | 78.0 ± 14.8 (n 25) | 42.6 ± 11.3 (n 25) | 42.4 ± 11.7 (n 25) | 2.0 ± 2.9 (n 25) | 41.2 | 1% | 21% | 0% | 100 × 1 | `e3-d1-real-gpt-oss-20b-mxfp4-lms-single-vague-v3` |
-| 16 | zai-org/glm-4.6v-flash · single · vague | default | **13.6** | 8.5–19.2 | 20.0 ± 16.0 (n 25) | 7.8 ± 8.8 (n 25) | 23.1 ± 9.0 (n 25) | 3.4 ± 5.1 (n 25) | 13.6 | 0% | 6% | 0% | 100 × 1 | `e3-d1-real-glm-4.6v-flash-q4km-lms-single-vague-v3` |
+| 15 | mistralai/ministral-3-3b · single · vague | default | **42.8** | 38.2–47.3 | 96.0 ± 6.0 (n 25) | 27.8 ± 12.8 (n 25) | 44.0 ± 10.6 (n 25) | 3.5 ± 3.0 (n 25) | 44.0 | 3% | 31% | 0% | 100 × 1 | `e3-d1-real-ministral-3-3b-q4km-lms-single-vague-v3` |
+| 16 | openai/gpt-oss-20b · single · vague | medium (default) | **41.2** | 35.5–46.5 | 78.0 ± 14.8 (n 25) | 42.6 ± 11.3 (n 25) | 42.4 ± 11.7 (n 25) | 2.0 ± 2.9 (n 25) | 41.2 | 1% | 21% | 0% | 100 × 1 | `e3-d1-real-gpt-oss-20b-mxfp4-lms-single-vague-v3` |
+| 17 | zai-org/glm-4.6v-flash · single · vague | default | **13.6** | 8.5–19.2 | 20.0 ± 16.0 (n 25) | 7.8 ± 8.8 (n 25) | 23.1 ± 9.0 (n 25) | 3.4 ± 5.1 (n 25) | 13.6 | 0% | 6% | 0% | 100 × 1 | `e3-d1-real-glm-4.6v-flash-q4km-lms-single-vague-v3` |
 
 Question groups (`tasks.types.REAL_GROUPS`, the real-sheet counterpart of the probe board's tiers; `d1-real` draws 25 tasks a group): Draft = draft linework (`real-draw-alignment`); Letter = letter alignment data (`real-stationing`, `real-bearings`, `real-callouts`, `real-curve-table`, `real-alignment-data`); Sheet = produce the sheet (`real-attach-reference`, `real-title-block`, `real-sheet-setup`, `real-annotate-sheet`, `real-plan-sheet`); Notes = notes and dimensions (`real-construction-callouts`). Each cell is the effective mean over the row's tasks in that group ± its 95% half-width, with the number of tasks it rests on.
 
@@ -171,6 +173,7 @@ Notes on `d1-test-hard`:
 | 11 | qwen/qwen3.5-9b · single · vague | default | **33.5** | 30.6–36.2 | 50.9 ± 6.1 (n 20) | 42.5 ± 4.8 (n 41) | 15.0 ± 3.8 (n 39) | 34.2 | 3% | 0% | 0% | 100 × 1 | `e3-d1-real-hard-qwen3.5-9b-q4km-lms-single-vague-v3` |
 | 12 | prism-ml/bonsai-27b · single · vague | default | **24.0** | 20.6–27.3 | 39.6 ± 8.8 (n 20) | 32.6 ± 6.3 (n 41) | 6.9 ± 2.7 (n 39) | 25.4 | 11% | 0% | 0% | 100 × 1 | `e3-d1-real-hard-bonsai-27b-q1-lms-single-vague-v3` |
 | 13 | openai/gpt-oss-20b · single · vague | medium (default) | **20.1** | 16.3–24.1 | 29.0 ± 9.2 (n 20) | 23.2 ± 7.0 (n 41) | 12.4 ± 4.9 (n 39) | 20.8 | 1% | 0% | 0% | 100 × 1 | `e3-d1-real-hard-gpt-oss-20b-mxfp4-lms-single-vague-v3` |
+| 14 | mistralai/ministral-3-3b · single · vague | default | **14.9** | 11.4–18.6 | 17.9 ± 10.2 (n 20) | 20.3 ± 6.2 (n 41) | 7.8 ± 3.8 (n 39) | 17.7 | 8% | 0% | 0% | 100 × 1 | `e3-d1-real-hard-ministral-3-3b-q4km-lms-single-vague-v3` |
 
 Question groups (`tasks.types.REAL_GROUPS`, the real-sheet counterpart of the probe board's tiers; `d1-real` draws 25 tasks a group): Letter = letter alignment data (`real-stationing`, `real-bearings`, `real-callouts`, `real-curve-table`, `real-alignment-data`); Sheet = produce the sheet (`real-attach-reference`, `real-title-block`, `real-sheet-setup`, `real-annotate-sheet`, `real-plan-sheet`); Job = the whole job (`real-sheet-job`, `real-annotate-job`). Each cell is the effective mean over the row's tasks in that group ± its 95% half-width, with the number of tasks it rests on.
 
