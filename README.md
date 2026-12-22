@@ -40,7 +40,7 @@ Track D closed on 2026-11-16: what the board found is written up in `docs/Track_
 | 9 | google/gemma-4-12b · single · vague | thinking on | **32.9** | 1.5 | 67.2 | 59.0 | 0.0 | 3.0 | 37.5 | 5 of 5 |
 | 10 | qwen/qwen3.5-9b · single · vague | default | **32.5** | 1.7 | 62.6 | 59.6 | 0.9 | 9.4 | 33.5 | 5 of 5 |
 | 11 | mistralai/Mistral-Small-4-119B-2603-NVFP4 · single · vague | high | **31.3** | 1.8 | 64.0 | 56.0 | 2.7 | 1.6 | 33.7 | 5 of 5 |
-|  | prism-ml/bonsai-27b · single · vague | default | – | – | 52.4 | 52.7 | – | 8.5 | 24.0 | 4 of 5 |
+| 12 | prism-ml/bonsai-27b · single · vague | default | **26.8** | 1.5 | 52.4 | 52.7 | 0.0 † | 8.5 | 24.0 | 5 of 5 |
 |  | gpt-6-astra (medium) via codex · single · vague | medium | – | – | 96.6 | 88.3 | – | 91.7 | – | 3 of 5 |
 |  | openai/gpt-oss-20b · single · vague | medium (default) | – | – | – | 41.2 | 1.1 † | – | 20.1 | 3 of 5 |
 |  | mistralai/ministral-3-3b · single · vague | default | – | – | – | 42.8 | – | – | 14.9 | 2 of 5 |
@@ -123,7 +123,8 @@ Question groups (`tasks.types.REAL_GROUPS`, the real-sheet counterpart of the pr
 | 10 | openai/gpt-oss-20b · single · vague · text only (89 of 112 pilots) | medium (default) | **1.1** | 0.0–3.4 | 20.5 | 99% | 1% | 0% | 89 × 1 | `e3-hard-pilots-gpt-oss-20b-mxfp4-lms-single-vague-v3` |
 | 11 | qwen/qwen3.5-9b · single · vague | default | **0.9** | 0.0–2.7 | 25.4 | 99% | 1% | 0% | 112 × 1 | `e3-hard-pilots-qwen3.5-9b-q4km-lms-single-vague-v3` |
 | 12 | google/gemma-4-26B-A4B-it · single · vague | thinking on | **0.9** | 0.0–2.7 | 28.0 | 99% | 1% | 1% | 112 × 1 | `e3-hard-pilots-gemma-4-26b-a4b-single-vague-v3` |
-| 13 | google/gemma-4-12b · single · vague | thinking on | **0.0** | 0.0–0.0 | 26.9 | 100% | 0% | 3% | 112 × 1 | `e3-hard-pilots-gemma-4-12b-q8-lms-single-vague-v3` |
+| 13 | prism-ml/bonsai-27b · single · vague · text only (89 of 112 pilots) | default | **0.0** | 0.0–0.0 | 22.7 | 100% | 0% | 0% | 89 × 1 | `e3-hard-pilots-bonsai-27b-q1-lms-single-vague-v3` |
+| 14 | google/gemma-4-12b · single · vague | thinking on | **0.0** | 0.0–0.0 | 26.9 | 100% | 0% | 3% | 112 × 1 | `e3-hard-pilots-gemma-4-12b-q8-lms-single-vague-v3` |
 
 Notes on `hard-pilots`:
 
