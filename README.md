@@ -1549,3 +1549,8 @@ generator) is in. Still to come, on top of this bus:
 - ~~**PE review** of the DRAFT standards tables and drafting spec before any
   published task set~~ — done: spec v1 frozen 2026-10-16; task ids carry the
   spec hash so any correction mints new ids under a new version.
+
+## License
+
+The original work in this repository is licensed under the [Apache License 2.0](LICENSE). The agency plan sheets and
+manuals it uses are not; [THIRD_PARTY.md](THIRD_PARTY.md) lists them and their terms.
