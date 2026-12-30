@@ -1,6 +1,7 @@
 ---
 pretty_name: RoadDraft-Bench
-{{LICENSE}}language:
+license: {{LICENSE}}
+language:
 - en
 size_categories:
 - n<1K
@@ -29,32 +30,51 @@ The engine, tools, verifier, harness and leaderboard are at
 |---|---|---:|---:|
 {{SETS}}
 
-- **`d1-test`** is the main set. **`d1-test-hard`** holds whole-sheet jobs with three to five curves
-  on two or three sheets. **`d1-dev`** is for trying things out and is never reported.
-- **`agency-sheet-index`** lists the tasks of the other ranked sets, {{INDEXED}}, by id, type and
-  source sheet only. They start from transportation agencies' sample plan sheets. The sheets and the
-  task texts are left out because reuse terms have not been confirmed with every agency.
+- **`d1-test`** holds generated tasks and is the default. **`d1-test-hard`** holds generated
+  whole-sheet jobs with three to five curves on two or three sheets. **`d1-dev`** is for trying
+  things out and is never reported.
+- **`d1-real`** and **`d1-real-hard`** ask for the same kinds of work on redrafted sample plan sheets
+  from Caltrans, FHWA Western and Central Federal Lands, and Florida DOT.
+- **`hard-pilots`** holds harder jobs on those sample sheets, such as following redlines, resolving
+  sources that disagree and reading a scanned plan. Each is graded pass or fail by its own check.
 
-The seeded tasks are synthetic. A generator draws each alignment, project and sheet layout from its
-seed. The projects are invented, with route and county names picked at random. They follow Caltrans drafting
-conventions. This project is not affiliated with or endorsed by Caltrans or any other agency.
+The generated tasks are synthetic. A generator draws each alignment, project and sheet layout from
+its seed. The projects are invented, with route and county names picked at random.
 
 ## Fields
 
+In every set:
+
 | Field | Meaning |
 |---|---|
-| `task_id` | Stable id; its hash covers the generator, spec, design and deliverable |
-| `set`, `seed`, `task_type`, `sheets`, `curves`, `station_equation` | How the task was drawn |
-| `prompt_vague` | The task message with the request in a sentence or two. This level is the ranked headline |
-| `prompt_explicit` | The task message with the full brief. Ranked separately |
+| `task_id` | Stable id; it changes when the task does |
+| `set`, `task_type` | Where the task belongs |
+| `prompt_vague` | The task message with the request stated briefly. This level is the ranked headline |
+| `prompt_explicit` | The task message with the full brief |
+| `start_preview` | Picture of the start's first sheet or model; empty when nothing is drawn yet |
+
+In the `d1-*` sets:
+
+| Field | Meaning |
+|---|---|
 | `start_document` | The starting RoadDraft document, as a JSON string |
 | `base_files` | Drawings that sit beside it, each a `name` and a JSON-string `document` |
-| `start_preview` | Picture of the start's first sheet or model; empty when nothing is drawn yet |
 | `checks`, `points` | The verifier checks in scope, and their total weight before scaling to 100 |
+| `sheets` | How many plan sheets the task covers |
+| `seed`, `curves`, `station_equation` | Generated sets: how the task was drawn |
+| `agency`, `sheet_id`, `sheet`, `alignment`, `group`, `feet_per_inch`, `twist_deg` | Real-sheet sets: the source sheet, the line worked on, the question group and the view |
 | `generator_version`, `spec_version`, `spec_hash` | The versions the task is pinned to |
 
-Ground truth and reference solutions are not included. They can be computed from the public code,
-which is what makes the benchmark reproducible.
+In `hard-pilots`:
+
+| Field | Meaning |
+|---|---|
+| `probe`, `family` | The pilot and the family it belongs to |
+| `vague_task_id` | The id at the vague level |
+| `project_files` | Every file of the starting project, each a `path` and its bytes |
+| `start_file` | The path of the document the model starts in |
+
+Reference solutions and answer keys are not included. The public code computes them.
 
 ## Use
 
@@ -66,21 +86,36 @@ tasks = load_dataset("Robert540/RoadDraft-Bench", "d1-test", split="test")
 start = json.loads(tasks[0]["start_document"])
 ```
 
-Scores come from the harness in the repository, which rebuilds each task from its seed:
+Scores come from the harness in the repository, which rebuilds each task itself:
 
 ```
 python -m roaddraft.eval run --help
 ```
 
 Text is measured in matplotlib's default font, which must be DejaVu Sans. On a machine that sets
-another default, most seeded task ids will not match these.
+another default, many task ids will not match these.
 
 ## Limits
 
-- Drafting conventions are one state's. A good score does not show skill with other standards.
-- The generator is public, so a model can be trained on tasks like these. Please keep these seeds
-  (1-50, 1000-1099 and 2000-2099) out of training data.
+- Most tasks follow Caltrans drafting conventions. A good score does not show skill with every
+  agency's standards.
+- The generator is public, so a model can be trained on tasks like these. Please keep the generated
+  sets' seeds (1-50, 1000-1099 and 2000-2099) and the sheets used here out of training data.
 - A high score is not a substitute for review by a licensed engineer.
 
-Every row of the three seeded configs carries this string, so training corpora can be searched for
+Every row carries this string, so training corpora can be searched for
 it: `{{CANARY}}`
+
+## License and sources
+
+The original work here, meaning the task definitions, prompts, generated drawings and scoring data,
+is under the Apache License 2.0, copyright 2026 Robert Denison. The sample plan sheets behind
+`d1-real`, `d1-real-hard` and `hard-pilots` were published by the agencies below and stay under
+their owners' terms:
+
+- California Department of Transportation, *Plans Preparation Manual* example sheets, © 2019
+  California Department of Transportation
+- Federal Highway Administration, Western and Central Federal Lands sample plans
+- Florida Department of Transportation, *FDOT Design Manual* example plans
+
+This project is not affiliated with or endorsed by any of them.

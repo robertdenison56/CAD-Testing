@@ -20,7 +20,7 @@ from typing import List
 
 REPO = Path(__file__).resolve().parents[1]
 #: the only files the exporter writes for publication; anything else stops the upload
-ALLOWED = re.compile(r"README\.md|(d1-dev|d1-test|d1-test-hard|agency-sheet-index)/\w+\.parquet")
+ALLOWED = re.compile(r"README\.md|(d1-dev|d1-test|d1-test-hard|d1-real|d1-real-hard|hard-pilots)/\w+\.parquet")
 IGNORED = {".roaddraft-hf-export"}
 
 
@@ -76,7 +76,7 @@ def main(argv=None) -> int:
         api.create_repo(ns.repo, repo_type="dataset", private=not ns.public)
     api.upload_folder(repo_id=ns.repo, repo_type="dataset", folder_path=str(ns.folder),
                       allow_patterns=files_to_send(ns.folder),
-                      commit_message="RoadDraft-Bench: seeded sets and the agency-sheet index")
+                      commit_message="RoadDraft-Bench")
     print(f"uploaded: https://huggingface.co/datasets/{ns.repo}")
     return 0
 
